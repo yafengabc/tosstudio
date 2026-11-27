@@ -90,6 +90,25 @@ The image must contain:
 - the RIR toolchain `csc`, `rvm`, `rcc` — built with `[features] rir = true`
   (the default release image uses `csa`/`pvm` instead, see `docs/TOOLCHAIN.md`).
 
+## Headless CLI (hardware tests)
+
+The same serial backend is available without the GUI:
+
+```sh
+tosedit -cli COM4 ls
+tosedit -cli COM4 cat /s.sh
+tosedit -cli COM4 put local.c /local.c
+tosedit -cli COM4 run "free"
+```
+
+## Verified on hardware
+
+On a real board (COM4): `ls`; `cat /s.sh`; `put` of a 29-byte file (crc32
+`b9e06eee`) with `cat` back identical; `csc` compiled `/tos_t.c` →
+`/tos_t.rir`; `rvm /tos_t.rir` printed `result=7`; test files removed. The GUI
+builds, passes `go test`/`go vet`, and launches without Tcl errors; its exact
+appearance was not screenshotted here.
+
 ## Protocol notes
 
 - Shell prompt is exactly `tos> ` (no newline); command output is read until it.
@@ -107,9 +126,8 @@ The image must contain:
 
 - Completion is in-place (longest common prefix / first match), not a popup list
   you arrow through.
-- Re-highlighting runs over the whole buffer on each key release; fine for
-  typical source files, heavier on very large ones.
-- No line-number gutter (the status bar shows Ln/Col).
+- A keystroke re-tags only the current line (the whole buffer is re-coloured on
+  the next Enter, open, or Format), so editing stays responsive on large files.
 - Reading via `cat` is line/prompt based; a file containing the literal `tos> `
   would confuse it.
 - A command that does not return to the shell (interactive or infinite program)
