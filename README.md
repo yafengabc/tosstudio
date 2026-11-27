@@ -30,6 +30,10 @@ RIR toolchain.
 
 - **Native window**, cgo-free (pure Go). ~14 MB binary vs the 44 MB Fyne build.
 - **System look** via the `azure light` ttk theme.
+- **Programmer monospace font**: on startup it picks the first installed of
+  Cascadia Mono/Code, JetBrains Mono, Fira Code, Source Code Pro, Consolas,
+  DejaVu Sans Mono, Liberation Mono, Menlo (falls back to Courier New), so the
+  editor is not stuck with Tk's Courier default.
 - **C syntax highlighting**: keywords, preprocessor lines, strings/chars,
   numbers, `//` comments and `/* ... */` block comments (across lines). Tags
   are recomputed on each key release.

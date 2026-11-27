@@ -26,7 +26,21 @@ import (
 	_ "modernc.org/tk9.0/themes/azure"
 )
 
-const pathVar = "toseditPath"
+const (
+	pathVar  = "toseditPath"
+	fontSize = 11
+)
+
+var (
+	fontFamily = "Consolas"
+	// Preferred programmer monospace fonts, best first. Detection picks the
+	// first one actually installed; falls back to Courier New.
+	monoPreference = []string{
+		"Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Fira Code",
+		"Source Code Pro", "Consolas", "DejaVu Sans Mono", "Liberation Mono",
+		"Menlo", "Courier New",
+	}
+)
 
 var (
 	ed       *TextWidget
@@ -123,10 +137,12 @@ func cliMain(args []string) int {
 }
 
 func buildUI() {
+	fontFamily = detectMonoFont()
+	fmt.Fprintln(os.Stderr, "tosedit: editor font =", fontFamily)
 	var vs, hs *TScrollbarWidget
-	gutter = Text(Font(FixedFont, 11), Width(5), Wrap("none"),
+	gutter = Text(Font(fontFamily, fontSize), Width(5), Wrap("none"),
 		State("disabled"), Background("#f3f3f3"), Padx("1m"), Pady("1m"), Borderwidth(0))
-	ed = Text(Font(FixedFont, 11), Setgrid(true), Wrap("none"),
+	ed = Text(Font(fontFamily, fontSize), Setgrid(true), Wrap("none"),
 		Undo(true), Maxundo(-1), Insertwidth(2), Padx("1m"), Pady("1m"),
 		Xscrollcommand(func(e *Event) { e.ScrollSet(hs) }),
 		Yscrollcommand(func(e *Event) {
@@ -137,7 +153,7 @@ func buildUI() {
 	vs = TScrollbar(Command(func(e *Event) { e.Yview(ed) }))
 	hs = TScrollbar(Orient("horizontal"), Command(func(e *Event) { e.Xview(ed) }))
 
-	logw = Text(Font(FixedFont, 10), Height(9), Wrap("none"),
+	logw = Text(Font(fontFamily, fontSize-1), Height(9), Wrap("none"),
 		Background("#fbfbfb"), Padx("1m"), Pady("1m"))
 	logw.Configure(State("disabled"))
 
@@ -201,9 +217,28 @@ func buildUI() {
 	updateStatus()
 }
 
+// detectMonoFont returns the first installed font from monoPreference, so the
+// editor uses a real programmer monospace font instead of Tk's Courier default.
+func detectMonoFont() string {
+	fams := FontFamilies()
+	if len(fams) == 0 {
+		return "Courier New"
+	}
+	have := make(map[string]bool, len(fams))
+	for _, f := range fams {
+		have[strings.ToLower(f)] = true
+	}
+	for _, want := range monoPreference {
+		if have[strings.ToLower(want)] {
+			return want
+		}
+	}
+	return "Courier New"
+}
+
 func installTags(t *TextWidget) {
-	t.TagConfigure("kw", Foreground("#0033b3"), Font(FixedFont, 11, "bold"))
-	t.TagConfigure("cmt", Foreground("#7c7c7c"), Font(FixedFont, 11, "italic"))
+	t.TagConfigure("kw", Foreground("#0033b3"), Font(fontFamily, fontSize, "bold"))
+	t.TagConfigure("cmt", Foreground("#7c7c7c"), Font(fontFamily, fontSize, "italic"))
 	t.TagConfigure("str", Foreground("#067d17"))
 	t.TagConfigure("chr", Foreground("#067d17"))
 	t.TagConfigure("num", Foreground("#1750eb"))
