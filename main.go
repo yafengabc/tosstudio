@@ -1,322 +1,464 @@
 package main
 
-// tosedit - a small native code editor for TinyOS user programs.
+// tosedit — a native C editor for TinyOS user programs, built on modernc.org's
+// cgo-free Tk 9.0.  Tk's Text widget already gives selection, undo/redo,
+// smooth scrolling and a system-native look, so the editor is a plain Text
+// with colour tags instead of a hand-drawn widget.
 //
-// It edits C files on a TinyOS board over the console serial line (read with
-// `cat`, write with the `rx` protocol), highlights C, completes words as you
-// type, and drives the on-board RIR toolchain: `csc` compiles a .c to .rir,
-// `rvm` interprets it, `rcc` compiles it to a native binary and runs it.
-//
-// No fyne dialog package: that pulls github.com/FyshOS/fancyfs which is not
-// needed here, so paths come from a plain Entry in the toolbar.
+// It edits C files that live on the board's littlefs over the console serial
+// line (read with `cat`, write with the `rx` protocol), highlights C, completes
+// words on Ctrl+Space, and drives the on-board RIR toolchain:
+//   Compile      csc <src.c> <src.rir>
+//   Run          rvm <src.rir>
+//   Native+Run   rcc <src.rir> /bin/<name>   then run /bin/<name>
 
 import (
 	"fmt"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/widget"
+	. "modernc.org/tk9.0"
+	_ "modernc.org/tk9.0/themes/azure"
 )
 
-type ui struct {
-	app    fyne.App
-	win    fyne.Window
-	editor *CodeEditor
-	port   *widget.Select
-	path   *widget.Entry
-	status *widget.Label
-	logLab *widget.Label
-	serial *Serial
+const pathVar = "toseditPath"
 
-	btnConnect *widget.Button
-	btnOpen    *widget.Button
-	btnSave    *widget.Button
-	btnCompile *widget.Button
-	btnRun     *widget.Button
-	btnNative  *widget.Button
-	btnLs      *widget.Button
-}
+var (
+	ed       *TextWidget
+	logw     *TextWidget
+	portCb   *TComboboxWidget
+	pathE    *TEntryWidget
+	statusLb *TLabelWidget
+
+	ser      *Serial
+	portList []string
+	curPath  string
+)
+
+var (
+	allTags = []string{"cmt", "str", "chr", "num", "kw", "pre"}
+	tagFor  = map[spanKind]string{
+		spComment: "cmt", spString: "str", spChar: "chr",
+		spNumber: "num", spKeyword: "kw", spPreproc: "pre",
+	}
+)
 
 func main() {
-	u := &ui{}
-	u.app = app.NewWithID("tos.edit")
-	u.win = u.app.NewWindow("tosedit — TinyOS C editor")
-	u.editor = NewCodeEditor()
-	u.editor.SetCanvas(u.win.Canvas())
-	u.editor.onChange = func() { u.refreshStatus() }
-
-	u.status = widget.NewLabel("not connected")
-	u.logLab = widget.NewLabel("")
-	u.logLab.Wrapping = fyne.TextWrapWord
-
-	u.port = widget.NewSelect(ListPorts(), func(string) {})
-	u.port.PlaceHolder = "COM port"
-	if len(u.port.Options) > 0 {
-		u.port.SetSelectedIndex(0)
-	}
-	u.path = widget.NewEntry()
-	u.path.SetPlaceHolder("remote path  e.g. /src.c")
-
-	u.btnConnect = widget.NewButton("Connect", u.doConnect)
-	refresh := widget.NewButton("↻", func() {
-		u.port.Options = ListPorts()
-		u.port.Refresh()
-	})
-	u.btnOpen = widget.NewButton("Open", u.doOpen)
-	u.btnSave = widget.NewButton("Save", u.doSave)
-	u.btnCompile = widget.NewButton("Compile", u.doCompile)
-	u.btnRun = widget.NewButton("Run", u.doRun)
-	u.btnNative = widget.NewButton("Native+Run", u.doNative)
-	u.btnLs = widget.NewButton("ls", u.doLs)
-
-	top := container.NewHBox(u.port, refresh, u.btnConnect, widget.NewSeparator(), u.path,
-		u.btnOpen, u.btnSave, widget.NewSeparator(),
-		u.btnCompile, u.btnRun, u.btnNative, widget.NewSeparator(), u.btnLs)
-
-	logScroll := container.NewScroll(u.logLab)
-	logScroll.SetMinSize(fyne.NewSize(0, 140))
-	split := container.NewVSplit(u.editor, logScroll)
-	split.SetOffset(0.72)
-
-	head := container.NewVBox(top, u.status)
-	u.win.SetContent(container.NewBorder(head, nil, nil, nil, split))
-	u.win.Resize(fyne.NewSize(1100, 800))
-
-	u.setConnected(false)
-	u.win.Canvas().Focus(u.editor)
-	u.win.ShowAndRun()
+	_ = ActivateTheme("azure light")
+	buildUI()
+	App.WmTitle("tosedit — TinyOS C editor")
+	App.Configure(Width(1120), Height(780))
+	App.Wait()
 }
 
-func (u *ui) setConnected(on bool) {
-	for _, b := range []*widget.Button{u.btnOpen, u.btnSave, u.btnCompile, u.btnRun, u.btnNative, u.btnLs} {
-		if on {
-			b.Enable()
-		} else {
-			b.Disable()
+func buildUI() {
+	var vs, hs *TScrollbarWidget
+	ed = Text(Font(FixedFont, 11), Setgrid(true), Wrap("none"),
+		Undo(true), Maxundo(-1), Insertwidth(2), Padx("1m"), Pady("1m"),
+		Xscrollcommand(func(e *Event) { e.ScrollSet(hs) }),
+		Yscrollcommand(func(e *Event) { e.ScrollSet(vs) }))
+	installTags(ed)
+	vs = TScrollbar(Command(func(e *Event) { e.Yview(ed) }))
+	hs = TScrollbar(Orient("horizontal"), Command(func(e *Event) { e.Xview(ed) }))
+
+	logw = Text(Font(FixedFont, 10), Height(9), Wrap("none"),
+		Background("#fbfbfb"), Padx("1m"), Pady("1m"))
+	logw.Configure(State("disabled"))
+
+	tb := TFrame()
+	portList = ListPorts()
+	portCb = tb.Window.TCombobox(Values(strings.Join(portList, " ")), Width(9))
+	if len(portList) > 0 {
+		portCb.Current(0)
+	}
+	btnConnect := tb.Window.TButton(Txt("Connect"), Command(doConnect))
+	lblPath := tb.Window.TLabel(Txt(" Path "))
+	pathE = tb.Window.TEntry(Width(30), Textvariable(pathVar))
+	btnOpen := tb.Window.TButton(Txt("Open"), Command(doOpen))
+	btnSave := tb.Window.TButton(Txt("Save"), Command(doSave))
+	btnCompile := tb.Window.TButton(Txt("Compile"), Command(doCompile))
+	btnRun := tb.Window.TButton(Txt("Run"), Command(doRun))
+	btnNative := tb.Window.TButton(Txt("Native+Run"), Command(doNative))
+	btnLs := tb.Window.TButton(Txt("ls"), Command(doLs))
+	btnExit := tb.Window.TButton(Txt("Exit"), Command(func() { Destroy(App) }))
+
+	col := 0
+	put := func(w Widget) {
+		Grid(w, Row(0), Column(col), Padx("0.35m"), Pady("0.35m"), Sticky("w"))
+		col++
+	}
+	put(portCb)
+	put(btnConnect)
+	put(lblPath)
+	put(pathE)
+	put(btnOpen)
+	put(btnSave)
+	put(btnCompile)
+	put(btnRun)
+	put(btnNative)
+	put(btnLs)
+	put(btnExit)
+
+	statusLb = TLabel(Txt("not connected"))
+
+	Grid(tb, Row(0), Column(0), Columnspan(2), Sticky("ew"), Padx("0.4m"))
+	Grid(ed, Row(1), Column(0), Sticky("news"))
+	Grid(vs, Row(1), Column(1), Sticky("ns"))
+	Grid(hs, Row(2), Column(0), Sticky("ew"))
+	Grid(logw, Row(3), Column(0), Columnspan(2), Sticky("ew"), Padx("0.4m"), Pady("0.2m"))
+	Grid(statusLb, Row(4), Column(0), Columnspan(2), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
+	GridRowConfigure(App, 1, Weight(1))
+	GridColumnConfigure(App, 0, Weight(1))
+	GridColumnConfigure(tb.Window, 3, Weight(1))
+
+	Bind(ed, "<KeyRelease>", Command(func() { onEdit() }))
+	Bind(ed, "<ButtonRelease-1>", Command(func() { updateStatus() }))
+	Bind(ed, "<Control-space>", Command(func() { complete() }))
+	Bind(ed, "<Control-s>", Command(func() { doSave() }))
+	Bind(ed, "<Control-o>", Command(func() { doOpen() }))
+	Focus(ed)
+	updateStatus()
+}
+
+func installTags(t *TextWidget) {
+	t.TagConfigure("kw", Foreground("#0033b3"), Font(FixedFont, 11, "bold"))
+	t.TagConfigure("cmt", Foreground("#7c7c7c"), Font(FixedFont, 11, "italic"))
+	t.TagConfigure("str", Foreground("#067d17"))
+	t.TagConfigure("chr", Foreground("#067d17"))
+	t.TagConfigure("num", Foreground("#1750eb"))
+	t.TagConfigure("pre", Foreground("#9e880d"))
+}
+
+func onEdit() {
+	rehighlight()
+	updateStatus()
+}
+
+func rehighlight() {
+	if ed == nil {
+		return
+	}
+	txt := ed.Text()
+	lines := strings.Split(txt, "\n")
+	spans := highlightLines(lines)
+	for _, name := range allTags {
+		ed.TagRemove(name, "1.0", "end")
+	}
+	for li, sp := range spans {
+		for _, s := range sp {
+			name, ok := tagFor[s.kind]
+			if !ok {
+				continue
+			}
+			start := fmt.Sprintf("%d.%d", li+1, s.start)
+			end := fmt.Sprintf("%d.%d", li+1, s.end)
+			ed.TagAdd(name, start, end)
 		}
 	}
-	if on {
-		u.btnConnect.SetText("Disconnect")
-	} else {
-		u.btnConnect.SetText("Connect")
-	}
-	u.refreshStatus()
 }
 
-func (u *ui) refreshStatus() {
+// ---- status / log ---------------------------------------------------------
+
+func updateStatus() {
 	conn := "not connected"
-	if u.serial != nil {
-		conn = "connected " + u.serial.name
+	if ser != nil {
+		conn = "connected " + ser.name
 	}
-	path := u.editor.FilePath()
-	if path == "" {
-		path = "(no file)"
+	ln, col := parseIdx(ed.Index("insert"))
+	p := curPath
+	if p == "" {
+		p = "(no file)"
 	}
-	dot := ""
-	if u.editor.Dirty() {
-		dot = " *"
-	}
-	u.status.SetText(fmt.Sprintf("%s   |   %s%s   |   %d lines", conn, path, dot, len(u.editor.lines)))
+	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s   |   Ln %d, Col %d", conn, p, ln, col)))
 }
 
-func (u *ui) logf(format string, args ...interface{}) {
-	line := fmt.Sprintf(format, args...)
-	fyne.Do(func() {
-		cur := u.logLab.Text
-		if cur != "" {
-			cur += "\n"
-		}
-		u.logLab.SetText(cur + line)
-		u.logLab.Refresh()
-	})
+func logf(format string, a ...any) {
+	logw.Configure(State("normal"))
+	logw.Insert("end", fmt.Sprintf(format, a...)+"\n")
+	logw.See("end")
+	logw.Configure(State("disabled"))
 }
 
-func (u *ui) doConnect() {
-	if u.serial != nil {
-		u.serial.Close()
-		u.serial = nil
-		u.setConnected(false)
-		u.logf("disconnected")
+// ---- serial actions -------------------------------------------------------
+
+func doConnect() {
+	if ser != nil {
+		ser.Close()
+		ser = nil
+		logf("disconnected")
+		updateStatus()
 		return
 	}
-	name := u.port.Selected
+	name := selectedPort()
 	if name == "" {
-		u.logf("pick a COM port first")
+		logf("pick a COM port first")
 		return
 	}
-	u.logf("opening %s ...", name)
-	go func() {
-		s, err := OpenSerial(name, 115200)
-		if err != nil {
-			u.logf("connect failed: %v", err)
-			return
-		}
-		u.serial = s
-		fyne.Do(func() { u.setConnected(true) })
-		u.logf("connected to %s", name)
-	}()
+	logf("opening %s ...", name)
+	s, err := OpenSerial(name, 115200)
+	if err != nil {
+		logf("connect failed: %v", err)
+		return
+	}
+	ser = s
+	logf("connected to %s", name)
+	updateStatus()
 }
 
-func (u *ui) requireSerial() bool {
-	if u.serial == nil {
-		u.logf("not connected — press Connect")
+func selectedPort() string {
+	if len(portList) == 0 {
+		return ""
+	}
+	cur := portCb.Current(nil)
+	if i, err := strconv.Atoi(cur); err == nil && i >= 0 && i < len(portList) {
+		return portList[i]
+	}
+	return portList[0]
+}
+
+func requireSerial() bool {
+	if ser == nil {
+		logf("not connected — press Connect")
 		return false
 	}
 	return true
 }
 
-func (u *ui) doLs() {
-	if !u.requireSerial() {
+func doLs() {
+	if !requireSerial() {
 		return
 	}
-	go func() {
-		out, err := u.serial.RunCommand("ls", cmdWait)
-		if err != nil && out == "" {
-			u.logf("ls failed: %v", err)
-			return
-		}
-		u.logf("$ ls\n%s", out)
-	}()
+	out, err := ser.RunCommand("ls", cmdWait)
+	if err != nil && out == "" {
+		logf("ls failed: %v", err)
+		return
+	}
+	logf("$ ls\n%s", out)
 }
 
-func (u *ui) remotePath() string {
-	p := strings.TrimSpace(u.path.Text)
-	return p
+func remotePath() string {
+	return strings.TrimSpace(pathE.Textvariable())
 }
 
-func (u *ui) doOpen() {
-	if !u.requireSerial() {
+func doOpen() {
+	if !requireSerial() {
 		return
 	}
-	p := u.remotePath()
+	p := remotePath()
 	if p == "" {
-		u.logf("type a remote path first (e.g. /src.c)")
+		logf("type a remote path first (e.g. /src.c)")
 		return
 	}
-	go func() {
-		txt, err := u.serial.ReadFile(p)
-		if err != nil {
-			u.logf("open %s failed: %v", p, err)
-			return
-		}
-		fyne.Do(func() {
-			u.editor.SetText(txt)
-			u.editor.SetFilePath(p)
-			u.refreshStatus()
-		})
-		u.logf("opened %s (%d bytes)", p, len(txt))
-	}()
+	txt, err := ser.ReadFile(p)
+	if err != nil {
+		logf("open %s failed: %v", p, err)
+		return
+	}
+	ed.Delete("1.0", "end")
+	ed.Insert("1.0", txt)
+	curPath = p
+	rehighlight()
+	updateStatus()
+	logf("opened %s (%d chars)", p, len(txt))
 }
 
-func (u *ui) doSave() {
-	if !u.requireSerial() {
+func doSave() {
+	if !requireSerial() {
 		return
 	}
-	p := u.remotePath()
+	p := remotePath()
 	if p == "" {
-		p = u.editor.FilePath()
+		p = curPath
 	}
 	if p == "" {
-		u.logf("type a remote path first")
+		logf("type a remote path first")
 		return
 	}
 	tmp, err := os.CreateTemp("", "tosedit-*.c")
 	if err != nil {
-		u.logf("temp: %v", err)
+		logf("temp: %v", err)
 		return
 	}
-	path := tmp.Name()
-	_, _ = tmp.WriteString(u.editor.Text())
+	name := tmp.Name()
+	_, _ = tmp.WriteString(ed.Text())
 	tmp.Close()
-	go func() {
-		defer os.Remove(path)
-		if err := u.serial.SendFile(path, p, u.logf); err != nil {
-			u.logf("upload failed: %v", err)
-			return
-		}
-		fyne.Do(func() {
-			u.editor.SetFilePath(p)
-			u.editor.ClearDirty()
-			u.refreshStatus()
-		})
-		u.logf("saved %s", p)
-	}()
+	defer os.Remove(name)
+	if err := ser.SendFile(name, p, logf); err != nil {
+		logf("upload failed: %v", err)
+		return
+	}
+	curPath = p
+	updateStatus()
+	logf("saved %s", p)
 }
 
-func (u *ui) currentSrc() string {
-	p := u.remotePath()
+func currentSrc() string {
+	p := remotePath()
 	if p == "" {
-		p = u.editor.FilePath()
+		p = curPath
 	}
 	if p == "" {
-		u.logf("open or name a .c file first")
+		logf("open or name a .c file first")
 	}
 	return p
 }
 
-func (u *ui) doCompile() {
-	if !u.requireSerial() {
+func doCompile() {
+	if !requireSerial() {
 		return
 	}
-	src := u.currentSrc()
+	src := currentSrc()
 	if src == "" {
 		return
 	}
 	rir := withExt(src, ".rir")
-	go func() {
-		out, err := u.serial.RunCommand("csc "+src+" "+rir, cmdWait)
-		u.logf("$ csc %s %s\n%s", src, rir, out)
-		if err != nil && out == "" {
-			u.logf("compile failed: %v", err)
-		}
-	}()
+	out, err := ser.RunCommand("csc "+src+" "+rir, cmdWait)
+	logf("$ csc %s %s\n%s", src, rir, out)
+	if err != nil && out == "" {
+		logf("compile failed: %v", err)
+	}
 }
 
-func (u *ui) doRun() {
-	if !u.requireSerial() {
+func doRun() {
+	if !requireSerial() {
 		return
 	}
-	src := u.currentSrc()
+	src := currentSrc()
 	if src == "" {
 		return
 	}
 	rir := withExt(src, ".rir")
-	go func() {
-		out, err := u.serial.RunCommand("rvm "+rir, cmdWait)
-		u.logf("$ rvm %s\n%s", rir, out)
-		if err != nil && out == "" {
-			u.logf("run failed: %v", err)
-		}
-	}()
+	out, err := ser.RunCommand("rvm "+rir, cmdWait)
+	logf("$ rvm %s\n%s", rir, out)
+	if err != nil && out == "" {
+		logf("run failed: %v", err)
+	}
 }
 
-func (u *ui) doNative() {
-	if !u.requireSerial() {
+func doNative() {
+	if !requireSerial() {
 		return
 	}
-	src := u.currentSrc()
+	src := currentSrc()
 	if src == "" {
 		return
 	}
 	rir := withExt(src, ".rir")
-	base := baseName(src)
-	bin := "/bin/" + base
-	go func() {
-		out, err := u.serial.RunCommand("rcc "+rir+" "+bin, cmdWait)
-		u.logf("$ rcc %s %s\n%s", rir, bin, out)
-		if err != nil && out == "" {
-			u.logf("rcc failed: %v", err)
-			return
+	bin := "/bin/" + baseName(src)
+	out, err := ser.RunCommand("rcc "+rir+" "+bin, cmdWait)
+	logf("$ rcc %s %s\n%s", rir, bin, out)
+	if err != nil && out == "" {
+		logf("rcc failed: %v", err)
+		return
+	}
+	out2, err := ser.RunCommand(bin, cmdWait)
+	logf("$ %s\n%s", bin, out2)
+	if err != nil && out2 == "" {
+		logf("run failed: %v", err)
+	}
+}
+
+// ---- completion -----------------------------------------------------------
+
+func complete() {
+	ln, col := parseIdx(ed.Index("insert"))
+	txt := ed.Text()
+	lines := strings.Split(txt, "\n")
+	if ln < 1 || ln > len(lines) {
+		return
+	}
+	cur := []rune(lines[ln-1])
+	if col > len(cur) {
+		col = len(cur)
+	}
+	start := col
+	for start > 0 && isWord(cur[start-1]) {
+		start--
+	}
+	prefix := string(cur[start:col])
+	if prefix == "" {
+		return
+	}
+	cands := candidates(prefix)
+	if len(cands) == 0 {
+		return
+	}
+	ins := commonPrefix(cands)
+	if len(ins) <= len(prefix) {
+		ins = cands[0]
+	}
+	ed.Delete(fmt.Sprintf("%d.%d", ln, start), fmt.Sprintf("%d.%d", ln, col))
+	ed.Insert(fmt.Sprintf("%d.%d", ln, start), ins)
+	rehighlight()
+}
+
+func candidates(prefix string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(w string) {
+		if len(w) > len(prefix) && strings.HasPrefix(w, prefix) && !seen[w] {
+			seen[w] = true
+			out = append(out, w)
 		}
-		out2, err := u.serial.RunCommand(bin, cmdWait)
-		u.logf("$ %s\n%s", bin, out2)
-		if err != nil && out2 == "" {
-			u.logf("run failed: %v", err)
+	}
+	for w := range cKeywords {
+		add(w)
+	}
+	for _, w := range cLibWords {
+		add(w)
+	}
+	for _, w := range identWords(ed.Text()) {
+		add(w)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func identWords(s string) []string {
+	var out []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, string(cur))
+			cur = cur[:0]
 		}
-	}()
+	}
+	for _, r := range s {
+		if isWord(r) {
+			cur = append(cur, r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+func commonPrefix(ss []string) string {
+	if len(ss) == 0 {
+		return ""
+	}
+	p := ss[0]
+	for _, s := range ss[1:] {
+		for !strings.HasPrefix(s, p) && p != "" {
+			p = p[:len(p)-1]
+		}
+	}
+	return p
+}
+
+func isWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+func parseIdx(s string) (int, int) {
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		a, _ := strconv.Atoi(s[:i])
+		b, _ := strconv.Atoi(s[i+1:])
+		return a, b
+	}
+	return 0, 0
 }
 
 func baseName(p string) string {

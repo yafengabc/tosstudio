@@ -1,16 +1,23 @@
 # tosedit — a native C editor for TinyOS
 
-`tosedit` is a small **native desktop code editor** (Go + Fyne) for writing
-TinyOS user programs. It edits C files that live on the board's littlefs over
-the console serial line, highlights C, completes words as you type, and drives
-the on-board RIR toolchain.
+`tosedit` is a small **native desktop code editor** for writing TinyOS user
+programs, built on **`modernc.org/tk9.0`** — the cgo-free Go binding to Tcl/Tk
+9.0. Tk's `Text` widget already provides selection, undo/redo, smooth scrolling
+and a system-native look, so the editor is a plain `Text` with colour tags
+rather than a hand-drawn widget.
+
+It edits C files that live on the board's littlefs over the console serial
+line, highlights C, completes words on **Ctrl+Space**, and drives the on-board
+RIR toolchain.
 
 ```
-   +----------------------------- tosedit (host, Fyne window) --------------+
-   |  toolbar: COM port · path · Open · Save · Compile · Run · Native+Run   |
-   |  +------------------------+  +--------------------------------------+  |
-   |  |  C editor (highlight)  |  |  output log                           |  |
-   |  +------------------------+  +--------------------------------------+  |
+   +------------------------------- tosedit (Tk 9.0 window) ----------------+
+   |  [COM▾] Connect  Path [_______]  Open Save Compile Run Native ls Exit  |
+   |  +-----------------------------------------------------------------+   |
+   |  |  C editor (colour tags, selection, undo, scrollbars)            |   |
+   |  +-----------------------------------------------------------------+   |
+   |  +------------------------------ log -------------------------------+   |
+   |  +------------------------------ status ----------------------------+   |
    +---------------------------------|--------------------------------------+
                                      |  USB serial (115200 8N1), prompt "tos> "
                      +---------------v----------------+
@@ -21,16 +28,21 @@ the on-board RIR toolchain.
 
 ## Features
 
-- **Native window** built with Fyne (no browser, no Electron).
-- **C syntax highlighting**: keywords, preprocessor, strings/chars, numbers,
-  comments (block comments span lines), with a line-number gutter.
-- **As-you-type word completion**: after 2+ characters it lists matching C
-  keywords, common libc names, and identifiers already in the buffer;
-  ↑/↓ to move, Enter/Tab to accept, Esc to dismiss.
+- **Native window**, cgo-free (pure Go). ~14 MB binary vs the 44 MB Fyne build.
+- **System look** via the `azure light` ttk theme.
+- **C syntax highlighting**: keywords, preprocessor lines, strings/chars,
+  numbers, `//` comments and `/* ... */` block comments (across lines). Tags
+  are recomputed on each key release.
+- **Completion on Ctrl+Space**: finds the word before the caret, matches it
+  against C keywords, common libc names and identifiers already in the buffer,
+  and inserts the longest common prefix (or the first candidate). In-place, no
+  popup.
+- **Selection, undo/redo, cut/copy/paste, horizontal+vertical scrollbars** —
+  supplied by the Tk `Text` widget.
 - **Edit files on the board over COM**:
   - read with `cat <path>` up to the next `tos> ` prompt;
   - write with the same `rx` protocol `tools/tosput` uses (base64 chunks,
-    stop-and-wait ACK/NAK, final CRC32 over the bytes written to flash).
+  stop-and-wait ACK/NAK, final CRC32 over the bytes written to flash).
 - **Compile / run on the board** (RIR toolchain):
   - **Compile** → `csc <src.c> <src.rir>`
   - **Run** → `rvm <src.rir>` (interpret)
@@ -38,33 +50,29 @@ the on-board RIR toolchain.
 
 ## Build
 
-Requirements: Go 1.24+, a C compiler + cgo (Fyne's GL driver), and the Fyne
-and `go.bug.st/serial` modules. On this machine they are already in the module
-cache, so an offline build works:
+Requirements: Go 1.24+. **No cgo and no C compiler** — `modernc.org/tk9.0`
+is pure Go and bundles Tcl/Tk 9.0.
 
 ```sh
-# if the module cache already has fyne + go.bug.st/serial:
-GOPROXY=off GOSUMDB=off GOFLAGS=-mod=mod CGO_ENABLED=1 go build -o tosedit.exe .
+CGO_ENABLED=0 go build -o tosedit.exe .      # first build fetches tk9.0 + deps
+# or: sh build.sh
 ```
 
-or with network available:
-
-```sh
-go mod tidy && go build -o tosedit.exe .
-```
-
-(No `fyne.io/fyne/v2/dialog` package is used: it pulls
-`github.com/FyshOS/fancyfs`, so remote paths come from a toolbar `Entry`.)
+If the module cache already holds `modernc.org/tk9.0` and its dependencies the
+build is offline. The first build needs network to fetch them (a large pure-Go
+tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
 
 ## Use
 
-1. Pick the COM port in the dropdown, press **Connect** (the open pulses DTR/RTS
+1. Pick the COM port in the dropdown, press **Connect** (opening pulses DTR/RTS
    and the board reboots, so it waits for the `tos> ` shell prompt).
 2. Type a remote path (e.g. `/src.c`) and press **Open** to pull the file.
-3. Edit. Completion pops up as you type identifiers.
+3. Edit. **Ctrl+Space** completes the word before the caret.
 4. **Save** pushes the buffer back with `rx`.
-5. **Compile** / **Run** / **Native+Run** drive `csc` / `rvm` / `rcc` and show
-   their output in the log.
+5. **Compile** / **Run** / **Native+Run** drive the on-board RIR chain and show
+   the output in the log.
+
+Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Space` complete.
 
 ## Board prerequisites
 
@@ -85,13 +93,26 @@ The image must contain:
 - Read uses `cat <path>` and captures up to the next prompt, so it is for
   **text** files (C sources). Binary round-tripping would need a `get` command
   on the board, which is not implemented yet.
+- Serial operations run on the Tk thread, so the window is unresponsive for the
+  duration of a transfer/command (short for small sources).
 
 ## Limitations (v1)
 
-- No selection, undo, or multi-cursor.
+- Completion is in-place (longest common prefix / first match), not a popup list
+  you arrow through.
+- Re-highlighting runs over the whole buffer on each key release; fine for
+  typical source files, heavier on very large ones.
+- No line-number gutter (the status bar shows Ln/Col).
 - Reading via `cat` is line/prompt based; a file containing the literal `tos> `
   would confuse it.
-- A command that does not return to the shell (an interactive or infinite
-  program) blocks that operation until the read timeout.
-- Writing to a subdirectory depends on the board's `rx` handling of remote
-  paths (an older `rx` wrote `/bin/x` to `/x`); prefer root paths if unsure.
+- A command that does not return to the shell (interactive or infinite program)
+  blocks that operation until the read timeout.
+
+## Layout
+
+| file | what |
+|------|------|
+| `main.go` | Tk UI (toolbar, Text editor, log, status), completion, actions |
+| `highlight.go` | C tokenizer producing per-line colour spans |
+| `highlight_test.go` | unit test for the tokenizer bounds/kinds |
+| `serial.go` | console backend: rx write, cat read, command capture |

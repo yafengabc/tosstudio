@@ -1,35 +1,52 @@
 module tosedit
 
-go 1.25.0
+go 1.26.0
 
 require (
-	fyne.io/fyne/v2 v2.8.2
 	go.bug.st/serial v1.8.0
+	modernc.org/tk9.0 v1.80.1
 )
 
 require (
-	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4 // indirect
-	github.com/BurntSushi/toml v1.6.0 // indirect
-	github.com/anthonynsimon/bild v0.14.0 // indirect
-	github.com/clipperhouse/uax29/v2 v2.2.0 // indirect
-	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/fyne-io/image v0.1.1 // indirect
-	github.com/fyne-io/oksvg v0.2.1-0.20260918172519-a9af55fa95d9 // indirect
-	github.com/go-gl/gl v0.0.0-20260331235117-4566fea9a276 // indirect
-	github.com/go-gl/glfw/v3.4/glfw v0.1.0-pre.2 // indirect
-	github.com/go-text/render v0.2.1 // indirect
-	github.com/go-text/typesetting v0.3.5 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
-	github.com/jeandeaual/go-locale v0.0.0-20250612000132-0ef82f21eade // indirect
-	github.com/jsummers/gobmp v0.0.0-20230614200233-a9de23ed2e25 // indirect
-	github.com/mattn/go-runewidth v0.0.24 // indirect
-	github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646 // indirect
-	github.com/nicksnyder/go-i18n/v2 v2.5.1 // indirect
-	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c // indirect
-	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef // indirect
-	github.com/yuin/goldmark v1.8.2 // indirect
-	golang.org/x/image v0.24.0 // indirect
-	golang.org/x/net v0.35.0 // indirect
-	golang.org/x/sys v0.43.0 // indirect
-	golang.org/x/text v0.22.0 // indirect
+	github.com/adrg/xdg v0.5.3 // indirect
+	github.com/disintegration/imaging v1.6.2 // indirect
+	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.9.1 // indirect
+	github.com/google/uuid v1.6.0 // indirect
+	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/stretchr/testify v1.11.1 // indirect
+	golang.org/x/image v0.36.0 // indirect
+	golang.org/x/net v0.50.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+	modernc.org/fileutil v1.4.0 // indirect
+	modernc.org/fsm v1.3.2 // indirect
+	modernc.org/gc/v3 v3.2.0 // indirect
+	modernc.org/knuth v0.6.0 // indirect
+	modernc.org/libX11 v0.12.0 // indirect
+	modernc.org/libXau v0.9.23 // indirect
+	modernc.org/libXdmcp v0.12.28 // indirect
+	modernc.org/libXft v0.10.61 // indirect
+	modernc.org/libXrender v0.9.26 // indirect
+	modernc.org/libbsd v0.11.17 // indirect
+	modernc.org/libc v1.80.1 // indirect
+	modernc.org/libexpat v0.10.27 // indirect
+	modernc.org/libfontconfig v0.8.17 // indirect
+	modernc.org/libfreetype v0.9.30 // indirect
+	modernc.org/libmd v0.12.29 // indirect
+	modernc.org/libtcl9.0 v0.18.0 // indirect
+	modernc.org/libtk9.0 v0.19.0 // indirect
+	modernc.org/libxcb v0.13.0 // indirect
+	modernc.org/libz v0.18.0 // indirect
+	modernc.org/mathutil v1.7.1 // indirect
+	modernc.org/memory v1.12.1 // indirect
+	modernc.org/ngrab v0.1.0 // indirect
+	modernc.org/rec v0.4.0 // indirect
+	modernc.org/regexp v1.7.10 // indirect
+	modernc.org/sortutil v1.2.1 // indirect
+	modernc.org/strutil v1.2.1 // indirect
+	modernc.org/tcl9.0 v0.19.0 // indirect
+	modernc.org/token v1.1.0 // indirect
 )
