@@ -13,8 +13,10 @@ package main
 //   Native+Run   rcc <src.rir> /bin/<name>   then run /bin/<name>
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ const pathVar = "toseditPath"
 
 var (
 	ed       *TextWidget
+	gutter   *TextWidget
 	logw     *TextWidget
 	portCb   *TComboboxWidget
 	pathE    *TEntryWidget
@@ -56,10 +59,15 @@ func main() {
 
 func buildUI() {
 	var vs, hs *TScrollbarWidget
+	gutter = Text(Font(FixedFont, 11), Width(5), Wrap("none"),
+		State("disabled"), Background("#f3f3f3"), Padx("1m"), Pady("1m"), Borderwidth(0))
 	ed = Text(Font(FixedFont, 11), Setgrid(true), Wrap("none"),
 		Undo(true), Maxundo(-1), Insertwidth(2), Padx("1m"), Pady("1m"),
 		Xscrollcommand(func(e *Event) { e.ScrollSet(hs) }),
-		Yscrollcommand(func(e *Event) { e.ScrollSet(vs) }))
+		Yscrollcommand(func(e *Event) {
+			e.ScrollSet(vs)
+			syncGutterScroll()
+		}))
 	installTags(ed)
 	vs = TScrollbar(Command(func(e *Event) { e.Yview(ed) }))
 	hs = TScrollbar(Orient("horizontal"), Command(func(e *Event) { e.Xview(ed) }))
@@ -82,6 +90,7 @@ func buildUI() {
 	btnCompile := tb.Window.TButton(Txt("Compile"), Command(doCompile))
 	btnRun := tb.Window.TButton(Txt("Run"), Command(doRun))
 	btnNative := tb.Window.TButton(Txt("Native+Run"), Command(doNative))
+	btnFormat := tb.Window.TButton(Txt("Format"), Command(doFormat))
 	btnLs := tb.Window.TButton(Txt("ls"), Command(doLs))
 	btnExit := tb.Window.TButton(Txt("Exit"), Command(func() { Destroy(App) }))
 
@@ -99,19 +108,21 @@ func buildUI() {
 	put(btnCompile)
 	put(btnRun)
 	put(btnNative)
+	put(btnFormat)
 	put(btnLs)
 	put(btnExit)
 
 	statusLb = TLabel(Txt("not connected"))
 
-	Grid(tb, Row(0), Column(0), Columnspan(2), Sticky("ew"), Padx("0.4m"))
-	Grid(ed, Row(1), Column(0), Sticky("news"))
-	Grid(vs, Row(1), Column(1), Sticky("ns"))
-	Grid(hs, Row(2), Column(0), Sticky("ew"))
-	Grid(logw, Row(3), Column(0), Columnspan(2), Sticky("ew"), Padx("0.4m"), Pady("0.2m"))
-	Grid(statusLb, Row(4), Column(0), Columnspan(2), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
+	Grid(tb, Row(0), Column(0), Columnspan(3), Sticky("ew"), Padx("0.4m"))
+	Grid(gutter, Row(1), Column(0), Sticky("ns"))
+	Grid(ed, Row(1), Column(1), Sticky("news"))
+	Grid(vs, Row(1), Column(2), Sticky("ns"))
+	Grid(hs, Row(2), Column(1), Sticky("ew"))
+	Grid(logw, Row(3), Column(0), Columnspan(3), Sticky("ew"), Padx("0.4m"), Pady("0.2m"))
+	Grid(statusLb, Row(4), Column(0), Columnspan(3), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
 	GridRowConfigure(App, 1, Weight(1))
-	GridColumnConfigure(App, 0, Weight(1))
+	GridColumnConfigure(App, 1, Weight(1))
 	GridColumnConfigure(tb.Window, 3, Weight(1))
 
 	Bind(ed, "<KeyRelease>", Command(func() { onEdit() }))
@@ -119,7 +130,9 @@ func buildUI() {
 	Bind(ed, "<Control-space>", Command(func() { complete() }))
 	Bind(ed, "<Control-s>", Command(func() { doSave() }))
 	Bind(ed, "<Control-o>", Command(func() { doOpen() }))
+	Bind(ed, "<Return>", Command(func(e *Event) { autoIndent(e) }))
 	Focus(ed)
+	refreshGutter()
 	updateStatus()
 }
 
@@ -158,6 +171,7 @@ func rehighlight() {
 			ed.TagAdd(name, start, end)
 		}
 	}
+	refreshGutter()
 }
 
 // ---- status / log ---------------------------------------------------------
@@ -477,4 +491,159 @@ func withExt(p, ext string) string {
 		return p[:i] + ext
 	}
 	return p + ext
+}
+
+// ---- line-number gutter ---------------------------------------------------
+
+func syncGutterScroll() {
+	if gutter == nil || ed == nil {
+		return
+	}
+	if f := strings.Fields(ed.Yview()); len(f) > 0 {
+		gutter.Yviewmoveto(f[0])
+	}
+}
+
+func refreshGutter() {
+	if gutter == nil || ed == nil {
+		return
+	}
+	n := len(strings.Split(ed.Text(), "\n"))
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		b.WriteString(strconv.Itoa(i))
+		if i < n {
+			b.WriteByte('\n')
+		}
+	}
+	gutter.Configure(State("normal"))
+	gutter.Delete("1.0", "end")
+	gutter.Insert("1.0", b.String())
+	gutter.Configure(State("disabled"))
+	syncGutterScroll()
+}
+
+// ---- auto indent on Enter -------------------------------------------------
+
+func leadingWS(r []rune) string {
+	i := 0
+	for i < len(r) && (r[i] == ' ' || r[i] == '\t') {
+		i++
+	}
+	return string(r[:i])
+}
+
+func autoIndent(e *Event) {
+	ln, col := parseIdx(ed.Index("insert"))
+	lines := strings.Split(ed.Text(), "\n")
+	prefix, extra := "", ""
+	if ln >= 1 && ln <= len(lines) {
+		cur := []rune(lines[ln-1])
+		if col > len(cur) {
+			col = len(cur)
+		}
+		prefix = leadingWS(cur)
+		// Extra level when the code before the caret ends with an opening brace.
+		if strings.HasSuffix(strings.TrimRight(string(cur[:col]), " \t"), "{") {
+			extra = "    "
+		}
+	}
+	ins := "\n" + prefix + extra
+	p := ed.Index("insert")
+	ed.Insert(p, ins)
+	ed.MarkSet("insert", fmt.Sprintf("%s + %d chars", p, len([]rune(ins))))
+	ed.See("insert")
+	if e != nil {
+		e.SetReturnCodeBreak() // suppress the Text class <Return> newline
+	}
+}
+
+// ---- one-click format -----------------------------------------------------
+
+func doFormat() {
+	if ed == nil {
+		return
+	}
+	src := ed.Text()
+	out, err := runClangFormat(src)
+	if err != nil || strings.TrimSpace(out) == "" {
+		out = reindent(src)
+		logf("formatted with built-in reindenter (%v)", err)
+	} else {
+		logf("formatted with clang-format")
+	}
+	line, _ := parseIdx(ed.Index("insert"))
+	ed.Delete("1.0", "end")
+	ed.Insert("1.0", out)
+	ed.MarkSet("insert", fmt.Sprintf("%d.0", line))
+	ed.See("insert")
+	rehighlight()
+	updateStatus()
+}
+
+func runClangFormat(src string) (string, error) {
+	exe := findClangFormat()
+	if exe == "" {
+		return "", fmt.Errorf("clang-format not found")
+	}
+	cmd := exec.Command(exe,
+		"-style={BasedOnStyle: LLVM, IndentWidth: 4, ColumnLimit: 100, AllowShortFunctionsOnASingleLine: None}",
+		"-assume-filename=a.c")
+	cmd.Stdin = strings.NewReader(src)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("clang-format: %v %s", err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+func findClangFormat() string {
+	if p, err := exec.LookPath("clang-format"); err == nil {
+		return p
+	}
+	for _, p := range []string{
+		`C:/msys64/ucrt64/bin/clang-format.exe`,
+		`C:/msys64/mingw64/bin/clang-format.exe`,
+		`C:/Program Files/LLVM/bin/clang-format.exe`,
+	} {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// reindent is the offline fallback: it normalises leading whitespace from brace
+// depth and leaves preprocessor lines at column 0. It does not reflow lines.
+func reindent(src string) string {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	depth := 0
+	out := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if t == "" {
+			out = append(out, "")
+			continue
+		}
+		if strings.HasPrefix(t, "#") {
+			out = append(out, t)
+			continue
+		}
+		lead := 0
+		for lead < len(t) && t[lead] == '}' {
+			lead++
+		}
+		ind := depth - lead
+		if ind < 0 {
+			ind = 0
+		}
+		out = append(out, strings.Repeat("    ", ind)+t)
+		depth += strings.Count(t, "{") - strings.Count(t, "}")
+		if depth < 0 {
+			depth = 0
+		}
+	}
+	return strings.Join(out, "\n")
 }

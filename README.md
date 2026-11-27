@@ -39,6 +39,13 @@ RIR toolchain.
   popup.
 - **Selection, undo/redo, cut/copy/paste, horizontal+vertical scrollbars** —
   supplied by the Tk `Text` widget.
+- **Line-number gutter**, kept in sync with the editor's vertical scroll.
+- **Auto-indent on Enter**: the new line copies the current line's leading
+  whitespace, plus one 4-space level when the code before the caret ends in `{`.
+- **One-click Format** (toolbar **Format**): runs `clang-format` with LLVM style,
+  4-space indent, column limit 100 on the buffer. If `clang-format` is not found
+  it falls back to a built-in brace re-indenter (normalises leading whitespace,
+  leaves preprocessor lines at column 0).
 - **Edit files on the board over COM**:
   - read with `cat <path>` up to the next `tos> ` prompt;
   - write with the same `rx` protocol `tools/tosput` uses (base64 chunks,

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func hasKind(sp []span, k spanKind) bool {
 	for _, s := range sp {
@@ -68,5 +71,30 @@ func TestHighlight(t *testing.T) {
 	}
 	if !hasKind(spans[6], spNumber) {
 		t.Error("42 not spNumber")
+	}
+}
+
+func TestReindent(t *testing.T) {
+	in := "int main(){\nint x;\nif(x){\nx=1;\n}\nreturn 0;\n}\n"
+	want := "int main(){\n    int x;\n    if(x){\n        x=1;\n    }\n    return 0;\n}\n"
+	if got := reindent(in); got != want {
+		t.Fatalf("reindent:/n got %q\nwant %q", got, want)
+	}
+	if got := reindent("#include <stdio.h>\nint x;\n"); got != "#include <stdio.h>\nint x;\n" {
+		t.Fatalf("preproc/global handling: %q", got)
+	}
+}
+
+func TestClangFormat(t *testing.T) {
+	src := "int main(){int x=1;if(x){x=2;}return x;}\n"
+	out, err := runClangFormat(src)
+	if err != nil {
+		t.Skipf("clang-format unavailable: %v", err)
+	}
+	if !strings.Contains(out, "int main()") {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	if !strings.Contains(out, "    ") {
+		t.Fatalf("no indentation produced: %q", out)
 	}
 }
