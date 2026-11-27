@@ -195,6 +195,26 @@ func cleanOutput(raw, cmd string) string {
 	return s
 }
 
+// waitLine skips lines (echoed command, blank lines) until one matches pred,
+// within timeout.
+func (s *Serial) waitLine(pred func(string) bool, timeout time.Duration) (string, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		remain := time.Until(deadline)
+		if remain <= 0 {
+			return "", errTimeout
+		}
+		ln, err := s.readLine(remain)
+		if err != nil {
+			return "", err
+		}
+		ln = strings.TrimRight(ln, "\r")
+		if pred(ln) {
+			return ln, nil
+		}
+	}
+}
+
 // SendFile uploads localPath to remotePath using the rx protocol.
 func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...interface{})) error {
 	data, err := os.ReadFile(localPath)
@@ -212,12 +232,9 @@ func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...int
 	if _, err := s.port.Write([]byte(fmt.Sprintf("rx %s\n", remotePath))); err != nil {
 		return err
 	}
-	ready, err := s.readLine(8 * time.Second)
+	ready, err := s.waitLine(func(l string) bool { return strings.HasPrefix(l, "READY") }, 8*time.Second)
 	if err != nil {
 		return fmt.Errorf("no READY from rx (is bin/rx present?): %w", err)
-	}
-	if !strings.HasPrefix(ready, "READY") {
-		return fmt.Errorf("rx said %q", ready)
 	}
 	fields := strings.Fields(ready)
 	chunk := 1024
@@ -241,7 +258,9 @@ func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...int
 			if err := s.writePaced([]byte(line)); err != nil {
 				return err
 			}
-			resp, err := s.readLine(ackWait)
+			resp, err := s.waitLine(func(l string) bool {
+				return strings.HasPrefix(l, "ACK") || strings.HasPrefix(l, "NAK")
+			}, ackWait)
 			if err != nil {
 				continue
 			}
@@ -260,12 +279,8 @@ func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...int
 	if err := s.writePaced([]byte(fmt.Sprintf("E %08x\n", sum))); err != nil {
 		return err
 	}
-	done, err := s.readLine(8 * time.Second)
-	if err != nil {
+	if _, err := s.waitLine(func(l string) bool { return strings.HasPrefix(l, "DONE") }, 8*time.Second); err != nil {
 		return fmt.Errorf("no DONE: %w", err)
-	}
-	if !strings.HasPrefix(done, "DONE") {
-		return fmt.Errorf("rx finished with %q", done)
 	}
 	logf("uploaded %s -> %s (%d bytes, crc32 %08x)", localPath, remotePath, len(data), sum)
 	return nil

@@ -39,6 +39,7 @@ var (
 	ser      *Serial
 	portList []string
 	curPath  string
+	gutterN  int
 )
 
 var (
@@ -50,11 +51,75 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "-cli" {
+		os.Exit(cliMain(os.Args[2:]))
+	}
 	_ = ActivateTheme("azure light")
 	buildUI()
 	App.WmTitle("tosedit — TinyOS C editor")
 	App.Configure(Width(1120), Height(780))
 	App.Wait()
+}
+
+// cliMain exercises the same serial backend without a GUI, for hardware tests:
+//
+//	tosedit -cli COM4 ls
+//	tosedit -cli COM4 cat /etc/rc
+//	tosedit -cli COM4 put local.c /local.c
+//	tosedit -cli COM4 run "free"
+func cliMain(args []string) int {
+	if len(args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: tosedit -cli <port> ls|cat <path>|put <local> <remote>|run <cmd...>")
+		return 2
+	}
+	port, cmd, rest := args[0], args[1], args[2:]
+	s, err := OpenSerial(port, 115200)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "connect:", err)
+		return 1
+	}
+	defer s.Close()
+	switch cmd {
+	case "ls":
+		out, err := s.RunCommand("ls", cmdWait)
+		fmt.Print(out)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "err:", err)
+			return 1
+		}
+	case "cat":
+		if len(rest) < 1 {
+			return 2
+		}
+		out, err := s.ReadFile(rest[0])
+		fmt.Print(out)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "err:", err)
+			return 1
+		}
+	case "put":
+		if len(rest) < 2 {
+			return 2
+		}
+		if err := s.SendFile(rest[0], rest[1], func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }); err != nil {
+			fmt.Fprintln(os.Stderr, "err:", err)
+			return 1
+		}
+	case "run":
+		if len(rest) < 1 {
+			return 2
+		}
+		out, err := s.RunCommand(strings.Join(rest, " "), cmdWait)
+		fmt.Print(out)
+		if err != nil && out == "" {
+			fmt.Fprintln(os.Stderr, "err:", err)
+			return 1
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "unknown command:", cmd)
+		return 2
+	}
+	return 0
 }
 
 func buildUI() {
@@ -146,8 +211,58 @@ func installTags(t *TextWidget) {
 }
 
 func onEdit() {
-	rehighlight()
+	// Keystroke path: keep it O(current line) - a full-buffer re-tag on every
+	// key made large files feel unresponsive.
+	highlightCurrentLine()
 	updateStatus()
+	growGutterIfNeeded()
+}
+
+// highlightCurrentLine re-tags only the line the caret is on. Cross-line block
+// comments are corrected by the next full rehighlight (open/format/Enter).
+func highlightCurrentLine() {
+	if ed == nil {
+		return
+	}
+	ln, _ := parseIdx(ed.Index("insert"))
+	if ln < 1 {
+		return
+	}
+	got := ed.Get(fmt.Sprintf("%d.0", ln), fmt.Sprintf("%d.end", ln))
+	line := ""
+	if len(got) > 0 {
+		line = got[0]
+	}
+	spans := highlightLines([]string{line})
+	if len(spans) == 0 {
+		return
+	}
+	start := fmt.Sprintf("%d.0", ln)
+	end := fmt.Sprintf("%d.end", ln)
+	for _, name := range allTags {
+		ed.TagRemove(name, start, end)
+	}
+	for _, s := range spans[0] {
+		name, ok := tagFor[s.kind]
+		if !ok {
+			continue
+		}
+		ed.TagAdd(name, fmt.Sprintf("%d.%d", ln, s.start), fmt.Sprintf("%d.%d", ln, s.end))
+	}
+}
+
+// growGutterIfNeeded rebuilds the gutter only when the line count changed.
+func growGutterIfNeeded() {
+	if ed == nil {
+		return
+	}
+	n, _ := parseIdx(ed.Index("end-1c"))
+	if n < 1 {
+		n = 1
+	}
+	if n != gutterN {
+		refreshGutter()
+	}
 }
 
 func rehighlight() {
@@ -508,7 +623,15 @@ func refreshGutter() {
 	if gutter == nil || ed == nil {
 		return
 	}
-	n := len(strings.Split(ed.Text(), "\n"))
+	n, _ := parseIdx(ed.Index("end-1c"))
+	if n < 1 {
+		n = 1
+	}
+	if n == gutterN {
+		syncGutterScroll()
+		return
+	}
+	gutterN = n
 	var b strings.Builder
 	for i := 1; i <= n; i++ {
 		b.WriteString(strconv.Itoa(i))
@@ -535,10 +658,10 @@ func leadingWS(r []rune) string {
 
 func autoIndent(e *Event) {
 	ln, col := parseIdx(ed.Index("insert"))
-	lines := strings.Split(ed.Text(), "\n")
 	prefix, extra := "", ""
-	if ln >= 1 && ln <= len(lines) {
-		cur := []rune(lines[ln-1])
+	got := ed.Get(fmt.Sprintf("%d.0", ln), fmt.Sprintf("%d.end", ln))
+	if len(got) > 0 {
+		cur := []rune(got[0])
 		if col > len(cur) {
 			col = len(cur)
 		}
@@ -553,6 +676,7 @@ func autoIndent(e *Event) {
 	ed.Insert(p, ins)
 	ed.MarkSet("insert", fmt.Sprintf("%s + %d chars", p, len([]rune(ins))))
 	ed.See("insert")
+	rehighlight() // structural change: full pass fixes cross-line comment state
 	if e != nil {
 		e.SetReturnCodeBreak() // suppress the Text class <Return> newline
 	}
