@@ -50,6 +50,11 @@ RIR toolchain.
   4-space indent, column limit 100 on the buffer. If `clang-format` is not found
   it falls back to a built-in brace re-indenter (normalises leading whitespace,
   leaves preprocessor lines at column 0).
+- **Left sidebar file browser**: lists the current directory on the board
+  (`ls`, directories first, then files); double-click a folder to enter it,
+  `..` to go up, double-click a text file to open it. `↻` refreshes; the list
+  populates on Connect. Files in `/bin` without a source extension are skipped
+  (they are programs, not text).
 - **Edit files on the board over COM**:
   - read with `cat <path>` up to the next `tos> ` prompt;
   - write with the same `rx` protocol `tools/tosput` uses (base64 chunks,
@@ -77,7 +82,8 @@ tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
 
 1. Pick the COM port in the dropdown, press **Connect** (opening pulses DTR/RTS
    and the board reboots, so it waits for the `tos> ` shell prompt).
-2. Type a remote path (e.g. `/src.c`) and press **Open** to pull the file.
+2. Select a file in the **left sidebar** (double-click to open; double-click a
+   `dir/` to enter, `..` to go up), or type a remote path and press **Open**.
 3. Edit. **Ctrl+Space** completes the word before the caret.
 4. **Save** pushes the buffer back with `rx`.
 5. **Compile** / **Run** / **Native+Run** drive the on-board RIR chain and show
@@ -100,6 +106,8 @@ The same serial backend is available without the GUI:
 
 ```sh
 tosedit -cli COM4 ls
+tosedit -cli COM4 dir /        # sidebar's listing: dirs first, then files
+tosedit -cli COM4 dir /etc
 tosedit -cli COM4 cat /s.sh
 tosedit -cli COM4 put local.c /local.c
 tosedit -cli COM4 run "free"
@@ -109,9 +117,11 @@ tosedit -cli COM4 run "free"
 
 On a real board (COM4): `ls`; `cat /s.sh`; `put` of a 29-byte file (crc32
 `b9e06eee`) with `cat` back identical; `csc` compiled `/tos_t.c` →
-`/tos_t.rir`; `rvm /tos_t.rir` printed `result=7`; test files removed. The GUI
-builds, passes `go test`/`go vet`, and launches without Tcl errors; its exact
-appearance was not screenshotted here.
+`/tos_t.rir`; `rvm /tos_t.rir` printed `result=7`; test files removed. The
+sidebar listing uses the same ls+parse path (`dir /` → `bin/ dev/ etc/ proc/
+tests/` then files; `dir /etc` → `demo.sh rc`). The GUI builds, passes
+`go test`/`go vet`, and launches without Tcl errors; its exact appearance was
+not screenshotted here.
 
 ## Protocol notes
 

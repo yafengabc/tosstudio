@@ -98,3 +98,48 @@ func TestClangFormat(t *testing.T) {
 		t.Fatalf("no indentation produced: %q", out)
 	}
 }
+
+func TestParseLS(t *testing.T) {
+	out := "bin/  etc/  b.txt  a.txt  \\  pytest2.py\nreadme.txt tests/\n"
+	got := parseLS(out)
+	want := []string{"bin/", "etc/", "tests/", "a.txt", "b.txt", "pytest2.py", "readme.txt"}
+	if len(got) != len(want) {
+		t.Fatalf("parseLS len %d want %d: %v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("parseLS[%d]=%q want %q (all %v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func TestDirHelpers(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"/a/b", "/a"}, {"/a", "/"}, {"/", "/"}, {"/a/b/", "/a"},
+	}
+	for _, c := range cases {
+		if got := parentDir(c.in); got != c.want {
+			t.Errorf("parentDir(%q)=%q want %q", c.in, got, c.want)
+		}
+	}
+	joins := []struct{ d, n, want string }{
+		{"/", "x", "/x"}, {"/a", "x", "/a/x"}, {"/a/", "x", "/a/x"}, {"", "x", "/x"},
+	}
+	for _, c := range joins {
+		if got := joinDir(c.d, c.n); got != c.want {
+			t.Errorf("joinDir(%q,%q)=%q want %q", c.d, c.n, got, c.want)
+		}
+	}
+}
+
+func TestTextGuard(t *testing.T) {
+	if !hasTextExt("a.c") || !hasTextExt("X.TXT") || !hasTextExt("s.sh") {
+		t.Error("hasTextExt should accept text extensions")
+	}
+	if hasTextExt("ls") || hasTextExt("boot.bin") {
+		t.Error("hasTextExt should reject non-text")
+	}
+	if !isBinPath("/bin/ls") || isBinPath("/etc/rc") || isBinPath("/bin/sub/x.c") {
+		t.Error("isBinPath wrong")
+	}
+}

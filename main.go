@@ -49,10 +49,13 @@ var (
 	portCb   *TComboboxWidget
 	pathE    *TEntryWidget
 	statusLb *TLabelWidget
+	fileList *ListboxWidget
+	dirLabel *TLabelWidget
 
 	ser      *Serial
 	portList []string
 	curPath  string
+	curDir   = "/"
 	gutterN  int
 )
 
@@ -83,7 +86,7 @@ func main() {
 //	tosedit -cli COM4 run "free"
 func cliMain(args []string) int {
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: tosedit -cli <port> ls|cat <path>|put <local> <remote>|run <cmd...>")
+		fmt.Fprintln(os.Stderr, "usage: tosedit -cli <port> ls|dir [path]|cat <path>|put <local> <remote>|run <cmd...>")
 		return 2
 	}
 	port, cmd, rest := args[0], args[1], args[2:]
@@ -100,6 +103,19 @@ func cliMain(args []string) int {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "err:", err)
 			return 1
+		}
+	case "dir":
+		p := "/"
+		if len(rest) > 0 {
+			p = rest[0]
+		}
+		out, err := s.RunCommand("ls "+p, cmdWait)
+		if err != nil && out == "" {
+			fmt.Fprintln(os.Stderr, "err:", err)
+			return 1
+		}
+		for _, e := range parseLS(out) {
+			fmt.Println(e)
 		}
 	case "cat":
 		if len(rest) < 1 {
@@ -195,15 +211,27 @@ func buildUI() {
 
 	statusLb = TLabel(Txt("not connected"))
 
-	Grid(tb, Row(0), Column(0), Columnspan(3), Sticky("ew"), Padx("0.4m"))
-	Grid(gutter, Row(1), Column(0), Sticky("ns"))
-	Grid(ed, Row(1), Column(1), Sticky("news"))
-	Grid(vs, Row(1), Column(2), Sticky("ns"))
-	Grid(hs, Row(2), Column(1), Sticky("ew"))
-	Grid(logw, Row(3), Column(0), Columnspan(3), Sticky("ew"), Padx("0.4m"), Pady("0.2m"))
-	Grid(statusLb, Row(4), Column(0), Columnspan(3), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
+	// Left sidebar: a browser of the board's files (ls of curDir).
+	sb := TFrame()
+	dirLabel = sb.Window.TLabel(Txt(curDir))
+	refreshBtn := sb.Window.TButton(Txt("↻"), Command(func() { refreshDir() }))
+	fileList = sb.Window.Listbox(Width(24), Font(fontFamily, fontSize-1))
+	Grid(dirLabel, Row(0), Column(0), Sticky("w"), Padx("0.3m"), Pady("0.2m"))
+	Grid(refreshBtn, Row(0), Column(1), Sticky("e"), Pady("0.2m"))
+	Grid(fileList, Row(1), Column(0), Columnspan(2), Sticky("nsew"))
+	GridRowConfigure(sb.Window, 1, Weight(1))
+	GridColumnConfigure(sb.Window, 0, Weight(1))
+
+	Grid(tb, Row(0), Column(0), Columnspan(4), Sticky("ew"), Padx("0.4m"))
+	Grid(sb, Row(1), Column(0), Rowspan(2), Sticky("nsew"), Padx("0.4m"), Pady("0.2m"))
+	Grid(gutter, Row(1), Column(1), Sticky("ns"))
+	Grid(ed, Row(1), Column(2), Sticky("news"))
+	Grid(vs, Row(1), Column(3), Sticky("ns"))
+	Grid(hs, Row(2), Column(2), Sticky("ew"))
+	Grid(logw, Row(3), Column(0), Columnspan(4), Sticky("ew"), Padx("0.4m"), Pady("0.2m"))
+	Grid(statusLb, Row(4), Column(0), Columnspan(4), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
 	GridRowConfigure(App, 1, Weight(1))
-	GridColumnConfigure(App, 1, Weight(1))
+	GridColumnConfigure(App, 2, Weight(1))
 	GridColumnConfigure(tb.Window, 3, Weight(1))
 
 	Bind(ed, "<KeyRelease>", Command(func() { onEdit() }))
@@ -212,9 +240,12 @@ func buildUI() {
 	Bind(ed, "<Control-s>", Command(func() { doSave() }))
 	Bind(ed, "<Control-o>", Command(func() { doOpen() }))
 	Bind(ed, "<Return>", Command(func(e *Event) { autoIndent(e) }))
+	Bind(fileList, "<Double-Button-1>", Command(func(e *Event) { listActivate() }))
+	Bind(fileList, "<Return>", Command(func(e *Event) { listActivate() }))
 	Focus(ed)
 	refreshGutter()
 	updateStatus()
+	refreshDir()
 }
 
 // detectMonoFont returns the first installed font from monoPreference, so the
@@ -353,6 +384,7 @@ func doConnect() {
 		ser.Close()
 		ser = nil
 		logf("disconnected")
+		refreshDir()
 		updateStatus()
 		return
 	}
@@ -369,6 +401,7 @@ func doConnect() {
 	}
 	ser = s
 	logf("connected to %s", name)
+	refreshDir() // populate the sidebar with the board's files
 	updateStatus()
 }
 
@@ -408,12 +441,17 @@ func remotePath() string {
 }
 
 func doOpen() {
-	if !requireSerial() {
-		return
-	}
 	p := remotePath()
 	if p == "" {
-		logf("type a remote path first (e.g. /src.c)")
+		logf("pick a file in the sidebar, or type a path and press Open")
+		return
+	}
+	openPath(p)
+}
+
+// openPath loads a file from the board into the editor.
+func openPath(p string) {
+	if !requireSerial() {
 		return
 	}
 	txt, err := ser.ReadFile(p)
@@ -427,6 +465,125 @@ func doOpen() {
 	rehighlight()
 	updateStatus()
 	logf("opened %s (%d chars)", p, len(txt))
+}
+
+// ---- sidebar file browser -------------------------------------------------
+
+func refreshDir() {
+	dirLabel.Configure(Txt(curDir))
+	if ser == nil {
+		setList(nil)
+		return
+	}
+	out, err := ser.RunCommand("ls "+curDir, cmdWait)
+	if err != nil && out == "" {
+		logf("ls %s: %v", curDir, err)
+		setList(nil)
+		return
+	}
+	setList(parseLS(out))
+}
+
+// parseLS splits `ls` output into directories (trailing '/') then files.
+func parseLS(out string) []string {
+	var dirs, files []string
+	for _, t := range strings.Fields(out) {
+		if strings.HasPrefix(t, "ls:") || t == "\\" {
+			continue
+		}
+		if strings.HasSuffix(t, "/") {
+			dirs = append(dirs, t)
+		} else {
+			files = append(files, t)
+		}
+	}
+	sort.Strings(dirs)
+	sort.Strings(files)
+	return append(dirs, files...)
+}
+
+func setList(entries []string) {
+	fileList.Delete(0, "end")
+	items := make([]any, 0, len(entries)+1)
+	if curDir != "/" {
+		items = append(items, "..")
+	}
+	for _, e := range entries {
+		items = append(items, e)
+	}
+	if len(items) > 0 {
+		fileList.Insert("end", items...)
+	}
+}
+
+func listActivate() {
+	sel := fileList.Curselection()
+	if len(sel) == 0 {
+		return
+	}
+	got := fileList.Get(sel[0])
+	if len(got) == 0 {
+		return
+	}
+	name := got[0]
+	switch {
+	case name == "..":
+		curDir = parentDir(curDir)
+		refreshDir()
+	case strings.HasSuffix(name, "/"):
+		curDir = joinDir(curDir, strings.TrimSuffix(name, "/"))
+		refreshDir()
+	default:
+		p := joinDir(curDir, name)
+		if isBinPath(p) && !hasTextExt(name) {
+			logf("skip %s — looks like a program in /bin (run it from the shell)", p)
+			return
+		}
+		pathE.Configure(Textvariable(p))
+		openPath(p)
+	}
+}
+
+func parentDir(d string) string {
+	d = strings.TrimRight(d, "/")
+	if i := strings.LastIndexByte(d, '/'); i > 0 {
+		return d[:i]
+	}
+	return "/"
+}
+
+func joinDir(d, name string) string {
+	if d == "/" || d == "" {
+		return "/" + name
+	}
+	return strings.TrimRight(d, "/") + "/" + name
+}
+
+func extOf(name string) string {
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		return name[i:]
+	}
+	return ""
+}
+
+func hasTextExt(name string) bool {
+	switch strings.ToLower(extOf(name)) {
+	case ".c", ".h", ".txt", ".sh", ".py", ".md", ".conf", ".cfg", ".ini", ".rc", ".json", ".ld", ".s":
+		return true
+	}
+	return false
+}
+
+// isBinPath reports whether p lives directly in a directory named "bin".
+func isBinPath(p string) bool {
+	d := p
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		d = p[:i]
+	}
+	if i := strings.LastIndexByte(d, '/'); i >= 0 {
+		d = d[i+1:]
+	}
+	return d == "bin"
 }
 
 func doSave() {
