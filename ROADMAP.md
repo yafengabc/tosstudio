@@ -30,7 +30,10 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
   - small fixed-position list; Up/Down, Enter, double-click, Esc
 - [x] Robust text read
   - read until a unique sentinel, not the shell prompt
-  - keep `cat` as fallback; binary GET needs a board-side command
+  - keep `cat` as fallback
+- [x] Binary GET
+  - board `xfer get` (length in READY, CRC32, OK/DONE handshake)
+  - toolbar **Get** + `-cli get`; writes `.part` until the CRC matches
 
 ## P2
 
@@ -45,5 +48,5 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 
 ## Out of scope until the board changes
 
-- True binary round-trip (`get` with length + CRC) needs a TinyOS-side
-  receiver, not just a host change.
+- Transfer windowing (send several chunks before an ACK) would raise the
+  7-8 KiB/s ceiling, but needs out-of-order handling on both ends.

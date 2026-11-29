@@ -6,8 +6,8 @@ package main
 // with colour tags instead of a hand-drawn widget.
 //
 // It edits C files that live on the board's littlefs over the console serial
-// line (read with `cat`, write with the `rx` protocol), highlights C, completes
-// words on Ctrl+Space, and drives the on-board RIR toolchain:
+// line (read with `cat`, written and fetched with `xfer put/get`), highlights
+// C, completes words on Ctrl+Space, and drives the on-board RIR toolchain:
 //   Compile      csc <src.c> <src.rir>
 //   Run          rvm <src.rir>
 //   Native+Run   rcc <src.rir> /bin/<name>   then run /bin/<name>
@@ -159,10 +159,11 @@ func main() {
 //	tosedit -cli COM4 ls
 //	tosedit -cli COM4 cat /etc/rc
 //	tosedit -cli COM4 put local.c /local.c
+//	tosedit -cli COM4 get /local.c local.c
 //	tosedit -cli COM4 run "free"
 func cliMain(args []string) int {
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: tosedit -cli <port> ls|dir [path]|cat <path>|put <local> <remote>|run <cmd...>")
+		fmt.Fprintln(os.Stderr, "usage: tosedit -cli <port> ls|dir [path]|cat <path>|put <local> <remote>|get <remote> <local>|run <cmd...>")
 		return 2
 	}
 	port, cmd, rest := args[0], args[1], args[2:]
@@ -208,6 +209,14 @@ func cliMain(args []string) int {
 			return 2
 		}
 		if err := s.SendFile(rest[0], rest[1], func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }); err != nil {
+			fmt.Fprintln(os.Stderr, "err:", err)
+			return 1
+		}
+	case "get":
+		if len(rest) < 2 {
+			return 2
+		}
+		if err := s.ReceiveFile(rest[0], rest[1], func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }); err != nil {
 			fmt.Fprintln(os.Stderr, "err:", err)
 			return 1
 		}
@@ -280,6 +289,7 @@ func buildUI() {
 		pathE.Configure(Textvariable(preferred.Path))
 	}
 	btnOpen := tb.Window.TButton(Txt("Open"), Command(doOpen))
+	btnGet := tb.Window.TButton(Txt("Get"), Command(doGet))
 	btnSave := tb.Window.TButton(Txt("Save"), Command(doSave))
 	btnCompile := tb.Window.TButton(Txt("Compile"), Command(doCompile))
 	btnRun := tb.Window.TButton(Txt("Run"), Command(doRun))
@@ -302,6 +312,7 @@ func buildUI() {
 	put(lblPath)
 	put(pathE)
 	put(btnOpen)
+	put(btnGet)
 	put(btnSave)
 	put(btnCompile)
 	put(btnRun)
@@ -1907,6 +1918,53 @@ func saveText() string {
 	return s
 }
 
+// doGet saves a board file to the PC.  The remote path is the one in the
+// path box (same field Open/Save use); the local name comes from a save
+// dialog so a download never silently overwrites something.
+func doGet() {
+	if !requireSerial() {
+		return
+	}
+	p := remotePath()
+	if p == "" {
+		p = curPath
+	}
+	if p == "" {
+		logf("type a remote path first")
+		return
+	}
+	local := GetSaveFile(Title("Save board file as"), Initialfile(fileName(p)))
+	if local == "" {
+		return
+	}
+	s := ser
+	var notes []string
+	cancel := make(chan struct{})
+	startJobCancel("get "+p, func() (string, error) {
+		return "", s.ReceiveFileProgress(p, local, func(f string, a ...any) {
+			notes = append(notes, fmt.Sprintf(f, a...))
+		}, func(done, total int) {
+			if total > 0 {
+				select {
+				case progressCh <- fmt.Sprintf("%d/%d", done, total):
+				default:
+				}
+			}
+		}, cancel)
+	}, func(_ string, err error) {
+		for _, n := range notes {
+			logf("%s", n)
+		}
+		if err != nil {
+			logf("download failed: %v", err)
+			return
+		}
+		addRecent(p)
+		persist()
+		logf("saved %s", local)
+	}, cancel)
+}
+
 func doSave() {
 	if !requireSerial() {
 		return
@@ -2204,6 +2262,19 @@ func baseName(p string) string {
 	}
 	if i := strings.LastIndexByte(p, '.'); i > 0 {
 		p = p[:i]
+	}
+	return p
+}
+
+// fileName is the last path element with its extension kept (the save
+// dialog default for a board download).
+func fileName(p string) string {
+	p = strings.TrimRight(p, "/")
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		p = p[i+1:]
+	}
+	if p == "" {
+		p = "file.bin"
 	}
 	return p
 }

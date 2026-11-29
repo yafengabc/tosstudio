@@ -22,7 +22,7 @@ RIR toolchain.
                                      |  USB serial (115200 8N1), prompt "tos> "
                      +---------------v----------------+
                      |  TinyOS board (littlefs + RIR) |
-                     |  cat / rx / csc / rvm / rcc    |
+                     |  cat / xfer / csc / rvm / rcc |
                      +--------------------------------+
 ```
 
@@ -87,8 +87,11 @@ RIR toolchain.
 - **Edit files on the board over COM**:
   - read with `cat <path>` terminated by a unique `echo` sentinel (a file
     containing `tos> ` is safe);
-  - write with the same `rx` protocol `tools/tosput` uses (base64 chunks,
-  stop-and-wait ACK/NAK, final CRC32 over the bytes written to flash).
+  - write with `xfer put` (base64 chunks, stop-and-wait ACK/NAK, final CRC32
+    over the bytes written to flash); an image from before the rename still
+    works through the old `rx` name;
+  - **Get** downloads any file, binary included, with `xfer get`; the local
+    copy is written as `<name>.part` and only renamed after the CRC matches.
 - **Compile / run on the board** (RIR toolchain):
   - **Compile** → `csc <src.c> <src.rir>`
   - **Run** → `rvm <src.rir>` (interpret)
@@ -115,7 +118,8 @@ tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
 2. Select a file in the **left sidebar** (double-click to open; double-click a
    `dir/` to enter, `..` to go up), or type a remote path and press **Open**.
 3. Edit. **Ctrl+Space** completes the word before the caret.
-4. **Save** pushes the buffer back with `rx`.
+4. **Save** pushes the buffer back with `xfer put`; **Get** saves a board file
+   to the PC with `xfer get` (binary files included).
 5. **Compile** / **Run** / **Native+Run** drive the on-board RIR chain and show
    the output in the log.
 
@@ -128,8 +132,8 @@ Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Space` complete,
 
 The image must contain:
 
-- the console shell with the `tos> ` prompt, and `bin/rx` (file receiver) — for
-  reading and writing files;
+- the console shell with the `tos> ` prompt, and `bin/xfer` (file mover) — for
+  reading, writing and downloading files;
 - the RIR toolchain `csc`, `rvm`, `rcc` — built with `[features] rir = true`
   (the default release image uses `csa`/`pvm` instead, see `docs/TOOLCHAIN.md`).
 
@@ -143,6 +147,7 @@ tosedit -cli COM4 dir /        # sidebar's listing: dirs first, then files
 tosedit -cli COM4 dir /etc
 tosedit -cli COM4 cat /s.sh
 tosedit -cli COM4 put local.c /local.c
+tosedit -cli COM4 get /local.c local.c
 tosedit -cli COM4 run "free"
 ```
 
@@ -159,14 +164,16 @@ not screenshotted here.
 ## Protocol notes
 
 - Shell prompt is exactly `tos> ` (no newline); command output is read until it.
-- `rx` writes: `rx <path>` → `READY <chunk>`; then `D <seq> <len> <b64>`
+- `xfer put`: `xfer put <path>` → `READY <chunk>`; then `D <seq> <len> <b64>`
   (base64 **raw**, no padding, 1024-byte chunks) → `ACK`/`NAK`; finally
   `E <crc32hex>` → `DONE <crc32hex> <total>`. Writes are paced at 256 B / 2 ms
   so the board's erase stalls do not overrun its console queue.
-- Read uses `cat <path>` followed by a unique `echo` sentinel, so a file
-  containing the literal `tos> ` no longer truncates.  It is still for **text**
-  files; binary round-tripping needs a board-side `get` with length + CRC,
-  which is not implemented yet.
+- `xfer get`: `xfer get <path>` → `READY <chunk> <size>`; the board sends the
+  same `D` frames and waits for `ACK`; it ends with `E <crc32hex> <total>`,
+  the host answers `OK <crc32hex> <total>`, and the board prints `DONE`.
+- The text reader still uses `cat <path>` followed by a unique `echo` sentinel,
+  so a file containing the literal `tos> ` does not truncate.  Use **Get** for
+  binary files.
 - One serial operation runs at a time; a second click while `busy:` is shown is
   ignored instead of queued.
 
@@ -190,4 +197,4 @@ not screenshotted here.
 | `main.go` | Tk UI (toolbar, Text editor, log, status), completion, actions |
 | `highlight.go` | C tokenizer producing per-line colour spans |
 | `highlight_test.go` | unit test for the tokenizer bounds/kinds |
-| `serial.go` | console backend: rx write, cat read, command capture |
+| `serial.go` | console backend: xfer put/get, cat read, command capture |

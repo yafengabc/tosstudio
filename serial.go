@@ -1,10 +1,15 @@
 package main
 
 // Serial backend for the TinyOS console.  It speaks the same line protocol as
-// tools/tosput: the board's shell prompt is "tos> ", files are written with
-// the `rx` receiver (base64 chunks, stop-and-wait ACK/NAK, final CRC32), read
+// tools/tosput: the board's shell prompt is "tos> ", files are moved with the
+// `xfer` program (base64 chunks, stop-and-wait ACK/NAK, final CRC32), read
 // with `cat`, and build/run commands are just shell lines whose output is
 // captured up to the next prompt.
+//
+// `xfer put` is host -> board and `xfer get` is board -> host.  A board from
+// before the rename has only `rx`, which is the receive half under its old
+// name; SendFileProgress falls back to it so an old image can still be
+// updated, and ReceiveFile requires the current image.
 
 import (
 	"encoding/base64"
@@ -29,8 +34,9 @@ const (
 )
 
 var (
-	errTimeout   = errors.New("timeout")
-	errCancelled = errors.New("cancelled")
+	errTimeout       = errors.New("timeout")
+	errCancelled     = errors.New("cancelled")
+	errNoSuchProgram = errors.New("board has no such program")
 )
 
 type Serial struct {
@@ -230,7 +236,49 @@ func cancelled(ch <-chan struct{}) bool {
 	}
 }
 
-// SendFile uploads localPath to remotePath using the rx protocol.
+// startTransfer sends one board command and waits for its READY line.  The
+// chunk size is the protocol version and is checked by the callers; a
+// second field, when present, is the file size `xfer get` reports for the
+// progress bar.  A shell line containing "not found" means this image does
+// not have that program (the kernel reports exec failures itself), which is
+// how SendFileProgress detects a board that still has only `rx`.
+func (s *Serial) startTransfer(command, remotePath string) (chunk, size int, err error) {
+	if _, err := s.port.Write([]byte(fmt.Sprintf("%s %s\n", command, remotePath))); err != nil {
+		return 0, 0, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		ln, err := s.readLine(time.Until(deadline))
+		if err != nil {
+			return 0, 0, fmt.Errorf("no READY from xfer: %w", err)
+		}
+		switch {
+		case strings.HasPrefix(ln, "READY"):
+			f := strings.Fields(ln)
+			if len(f) < 2 {
+				return 0, 0, errors.New("board's xfer does not report its chunk size (stale filesystem image)")
+			}
+			v, err := strconv.Atoi(f[1])
+			if err != nil || v <= 0 {
+				return 0, 0, fmt.Errorf("bad chunk size %q", f[1])
+			}
+			chunk = v
+			if len(f) >= 3 {
+				if z, err := strconv.Atoi(f[2]); err == nil && z >= 0 {
+					size = z
+				}
+			}
+			return chunk, size, nil
+		case strings.Contains(ln, "not found") || strings.Contains(ln, "unknown applet"):
+			return 0, 0, errNoSuchProgram
+		case strings.HasPrefix(ln, "ERR"):
+			return 0, 0, fmt.Errorf("board: %s", ln)
+		}
+	}
+	return 0, 0, errors.New("no READY from xfer")
+}
+
+// SendFile uploads localPath to remotePath using the xfer protocol.
 func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...interface{})) error {
 	return s.SendFileProgress(localPath, remotePath, logf, nil, nil)
 }
@@ -245,6 +293,9 @@ func (s *Serial) SendFileProgress(localPath, remotePath string,
 	if err != nil {
 		return err
 	}
+	if logf == nil {
+		logf = func(string, ...interface{}) {}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.port == nil {
@@ -253,19 +304,18 @@ func (s *Serial) SendFileProgress(localPath, remotePath string,
 	if err := s.drainPrompt(); err != nil {
 		return err
 	}
-	if _, err := s.port.Write([]byte(fmt.Sprintf("rx %s\n", remotePath))); err != nil {
+	chunk, _, err := s.startTransfer("xfer put", remotePath)
+	if err == errNoSuchProgram {
+		// An image from before the rename: it has user/rx.c and no xfer.
+		// The protocol is the same, only the program name differs.
+		logf("board has no xfer; falling back to the legacy rx receiver")
+		chunk, _, err = s.startTransfer("rx", remotePath)
+	}
+	if err != nil {
 		return err
 	}
-	ready, err := s.waitLine(func(l string) bool { return strings.HasPrefix(l, "READY") }, 8*time.Second)
-	if err != nil {
-		return fmt.Errorf("no READY from rx (is bin/rx present?): %w", err)
-	}
-	fields := strings.Fields(ready)
-	chunk := 1024
-	if len(fields) >= 2 {
-		if v, e := strconv.Atoi(fields[1]); e == nil && v > 0 {
-			chunk = v
-		}
+	if chunk <= 0 || chunk > 4096 {
+		return fmt.Errorf("board announced %d-byte chunks", chunk)
 	}
 	sum := crc32.ChecksumIEEE(data)
 	seq := 0
@@ -318,6 +368,145 @@ func (s *Serial) SendFileProgress(localPath, remotePath string,
 	}
 	logf("uploaded %s -> %s (%d bytes, crc32 %08x)", localPath, remotePath, len(data), sum)
 	return nil
+}
+
+// ReceiveFile fetches remotePath into localPath using `xfer get`.  It writes
+// localPath+".part" while the transfer runs and only renames it over the
+// destination after the CRC matches, so a failed get never truncates the
+// file the user already has.
+func (s *Serial) ReceiveFile(remotePath, localPath string, logf func(string, ...interface{})) error {
+	return s.ReceiveFileProgress(remotePath, localPath, logf, nil, nil)
+}
+
+// ReceiveFileProgress is ReceiveFile with a byte progress callback and a
+// cancel channel.  Cancellation is checked between chunks and is also sent
+// to the board as ABORT, so the board stops instead of blocking on an ACK
+// nobody will send.
+func (s *Serial) ReceiveFileProgress(remotePath, localPath string,
+	logf func(string, ...interface{}), progress func(done, total int),
+	cancel <-chan struct{}) error {
+	if strings.ContainsAny(remotePath, "\r\n") {
+		return errors.New("bad remote path")
+	}
+	if logf == nil {
+		logf = func(string, ...interface{}) {}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.port == nil {
+		return errors.New("not connected")
+	}
+	if err := s.drainPrompt(); err != nil {
+		return err
+	}
+	chunk, size, err := s.startTransfer("xfer get", remotePath)
+	if err == errNoSuchProgram {
+		return errors.New("board has no xfer get (reflash with a current image)")
+	}
+	if err != nil {
+		return err
+	}
+	if chunk <= 0 || chunk > 4096 {
+		return fmt.Errorf("board announced %d-byte chunks", chunk)
+	}
+
+	part := localPath + ".part"
+	f, err := os.Create(part)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
+	abort := func(format string, a ...interface{}) error {
+		_, _ = s.port.Write([]byte("ABORT\n"))
+		f.Close()
+		f = nil
+		os.Remove(part)
+		return fmt.Errorf(format, a...)
+	}
+
+	sum := crc32.NewIEEE()
+	expected, received := 0, 0
+	for {
+		if cancelled(cancel) {
+			return abort("cancelled")
+		}
+		ln, err := s.readLine(8 * time.Second)
+		if err != nil {
+			return abort("read failed at %d bytes: %v", received, err)
+		}
+		ln = strings.TrimRight(ln, "\r")
+		switch {
+		case strings.HasPrefix(ln, "E "):
+			var boardCRC, boardTotal uint32
+			if _, err := fmt.Sscanf(ln, "E %8x %d", &boardCRC, &boardTotal); err != nil {
+				return abort("bad E line %q", ln)
+			}
+			f.Close()
+			f = nil
+			hostCRC := sum.Sum32()
+			if int64(boardTotal) != int64(received) {
+				os.Remove(part)
+				_, _ = s.port.Write([]byte(fmt.Sprintf("FAIL size %d\n", received)))
+				return fmt.Errorf("size mismatch: board %d, host %d", boardTotal, received)
+			}
+			if boardCRC != hostCRC {
+				os.Remove(part)
+				_, _ = s.port.Write([]byte(fmt.Sprintf("FAIL crc %08x\n", hostCRC)))
+				return fmt.Errorf("crc mismatch: board %08x, host %08x", boardCRC, hostCRC)
+			}
+			if _, err := s.port.Write([]byte(fmt.Sprintf("OK %08x %d\n", boardCRC, boardTotal))); err != nil {
+				os.Remove(part)
+				return err
+			}
+			if _, err := s.waitLine(func(l string) bool {
+				return strings.HasPrefix(l, "DONE") || strings.HasPrefix(l, "ERR")
+			}, 8*time.Second); err != nil {
+				os.Remove(part)
+				return fmt.Errorf("no DONE from xfer: %w", err)
+			}
+			if err := os.Rename(part, localPath); err != nil {
+				os.Remove(part)
+				return err
+			}
+			logf("downloaded %s -> %s (%d bytes, crc32 %08x)", remotePath, localPath, received, hostCRC)
+			return nil
+		case strings.HasPrefix(ln, "D "):
+			var seq, blen int
+			var b64 string
+			if _, err := fmt.Sscanf(ln, "D %d %d %s", &seq, &blen, &b64); err != nil {
+				return abort("bad D line: %v", err)
+			}
+			if seq < expected {
+				// The board missed our ACK and resent; ACK again but do
+				// not write the block twice.
+				_, _ = s.port.Write([]byte(fmt.Sprintf("ACK %d\n", seq)))
+				continue
+			}
+			if seq != expected {
+				return abort("chunk %d out of order (want %d)", seq, expected)
+			}
+			blk, err := base64.RawStdEncoding.DecodeString(b64)
+			if err != nil || len(blk) != blen {
+				return abort("bad chunk %d (%d bytes decoded, %d announced)", seq, len(blk), blen)
+			}
+			if _, err := f.Write(blk); err != nil {
+				return abort("local write: %v", err)
+			}
+			sum.Write(blk)
+			received += len(blk)
+			expected++
+			_, _ = s.port.Write([]byte(fmt.Sprintf("ACK %d\n", seq)))
+			if progress != nil {
+				progress(received, size)
+			}
+		default:
+			// Echoed command line or stale shell output.
+		}
+	}
 }
 
 // ReadFile fetches a text file with `cat`, but terminates on a unique
