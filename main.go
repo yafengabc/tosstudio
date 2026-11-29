@@ -67,10 +67,12 @@ var (
 	goWin   *ToplevelWidget
 	goE     *TEntryWidget
 
-	fileWin   *ToplevelWidget
-	filePathE *TEntryWidget
-	fileNewE  *TEntryWidget
-	fileMsg   *TLabelWidget
+	fileWin    *ToplevelWidget
+	filePathE  *TEntryWidget
+	fileNewE   *TEntryWidget
+	fileMsg    *TLabelWidget
+	recentWin  *ToplevelWidget
+	recentList *ListboxWidget
 
 	compWin   *ToplevelWidget
 	compList  *ListboxWidget
@@ -100,11 +102,12 @@ var (
 )
 
 type document struct {
-	path   string
-	text   string
-	dirty  bool
-	errors []int
-	cursor string
+	path    string
+	text    string
+	dirty   bool
+	errors  []int
+	cursor  string
+	pending bool
 }
 
 var compileLineRe = regexp.MustCompile(`at line ([0-9]+)`)
@@ -215,8 +218,22 @@ func cliMain(args []string) int {
 }
 
 func buildUI() {
-	docs = []*document{{}}
-	activeDoc = 0
+	docs = nil
+	for _, p := range preferred.Tabs {
+		if p != "" {
+			docs = append(docs, &document{path: p, pending: true, cursor: "1.0"})
+		}
+	}
+	if len(docs) == 0 && preferred.Path != "" {
+		docs = []*document{{path: preferred.Path, pending: true, cursor: "1.0"}}
+	}
+	if len(docs) == 0 {
+		docs = []*document{{}}
+	}
+	activeDoc = preferred.Active
+	if activeDoc < 0 || activeDoc >= len(docs) {
+		activeDoc = 0
+	}
 	fontFamily = detectMonoFont()
 	fmt.Fprintln(os.Stderr, "tosedit: editor font =", fontFamily)
 	var vs, hs *TScrollbarWidget
@@ -293,11 +310,13 @@ func buildUI() {
 	dirLabel = sb.Window.TLabel(Txt(curDir))
 	refreshBtn := sb.Window.TButton(Txt("↻"), Command(func() { refreshDir() }))
 	filesBtn := sb.Window.TButton(Txt("Files"), Command(func() { showFiles() }))
+	recentBtn := sb.Window.TButton(Txt("Recent"), Command(func() { showRecent() }))
 	fileList = sb.Window.Listbox(Width(24), Font(fontFamily, fontSize-1))
 	Grid(dirLabel, Row(0), Column(0), Sticky("w"), Padx("0.3m"), Pady("0.2m"))
 	Grid(refreshBtn, Row(0), Column(1), Sticky("e"), Pady("0.2m"))
 	Grid(filesBtn, Row(0), Column(2), Sticky("e"), Pady("0.2m"))
-	Grid(fileList, Row(1), Column(0), Columnspan(3), Sticky("nsew"))
+	Grid(recentBtn, Row(0), Column(3), Sticky("e"), Pady("0.2m"))
+	Grid(fileList, Row(1), Column(0), Columnspan(4), Sticky("nsew"))
 	GridRowConfigure(sb.Window, 1, Weight(1))
 	GridColumnConfigure(sb.Window, 0, Weight(1))
 
@@ -335,9 +354,8 @@ func buildUI() {
 	Bind(fileList, "<Double-Button-1>", Command(func(e *Event) { listActivate() }))
 	Bind(fileList, "<Return>", Command(func(e *Event) { listActivate() }))
 	WmProtocol(App, "WM_DELETE_WINDOW", doExit)
+	loadDoc(activeDoc)
 	Focus(ed)
-	refreshGutter()
-	refreshTabs()
 	updateStatus()
 	refreshDir()
 }
@@ -590,6 +608,7 @@ func switchDoc(i int) {
 	}
 	saveActiveDoc()
 	loadDoc(i)
+	persist()
 }
 
 func findDoc(path string) int {
@@ -601,6 +620,33 @@ func findDoc(path string) int {
 	return -1
 }
 
+func persist() {
+	preferred.Tabs = preferred.Tabs[:0]
+	for _, d := range docs {
+		if d.path != "" {
+			preferred.Tabs = append(preferred.Tabs, d.path)
+		}
+	}
+	preferred.Active = activeDoc
+	if curPath != "" {
+		preferred.Path = curPath
+	}
+	saveSettings(preferred)
+}
+
+func addRecent(p string) {
+	if p == "" {
+		return
+	}
+	out := []string{p}
+	for _, old := range preferred.Recent {
+		if old != p && len(out) < 10 {
+			out = append(out, old)
+		}
+	}
+	preferred.Recent = out
+}
+
 func tabLabel(d *document) string {
 	name := baseName(d.path)
 	if name == "" {
@@ -608,6 +654,9 @@ func tabLabel(d *document) string {
 	}
 	if d.dirty {
 		name = "*" + name
+	}
+	if d.pending {
+		name = "… " + name
 	}
 	return name
 }
@@ -639,6 +688,7 @@ func newDoc() {
 	saveActiveDoc()
 	docs = append(docs, &document{})
 	loadDoc(len(docs) - 1)
+	persist()
 	Focus(ed)
 }
 
@@ -663,6 +713,7 @@ func closeActiveDoc() {
 		activeDoc = len(docs) - 1
 	}
 	loadDoc(activeDoc)
+	persist()
 }
 
 func confirmAllDiscard() bool {
@@ -749,6 +800,7 @@ func doExit() {
 	if !confirmAllDiscard() {
 		return
 	}
+	persist()
 	Destroy(App)
 }
 
@@ -1142,9 +1194,9 @@ func connectTo(name string) {
 			autoReconnect = true
 			lostPort = ""
 			preferred.Port = name
-			saveSettings(preferred)
+			persist()
 			logf("connected to %s", name)
-			refreshDir()
+			restoreNext()
 		})
 }
 
@@ -1260,6 +1312,9 @@ func openPath(p string) {
 	}
 	if i := findDoc(p); i >= 0 {
 		switchDoc(i)
+		if docs[i].pending {
+			loadPending(i)
+		}
 		return
 	}
 	s := ser
@@ -1282,9 +1337,52 @@ func openPath(p string) {
 		}
 		loadDoc(activeDoc)
 		preferred.Path = p
-		saveSettings(preferred)
+		addRecent(p)
+		persist()
 		logf("opened %s (%d chars)", p, len(txt))
 	})
+}
+
+func loadPending(i int) {
+	if i < 0 || i >= len(docs) || !docs[i].pending || ser == nil {
+		return
+	}
+	d := docs[i]
+	s, path := ser, d.path
+	startJob("restore "+path, func() (string, error) {
+		return s.ReadFile(path)
+	}, func(txt string, err error) {
+		d.pending = false
+		if err != nil {
+			logf("restore %s failed: %v", path, err)
+			restoreNext()
+			return
+		}
+		d.text = txt
+		addRecent(path)
+		if i == activeDoc {
+			loadDoc(i)
+		}
+		persist()
+		restoreNext()
+	})
+}
+
+// restoreNext loads saved tabs one at a time after a connection; a serial
+// backend has only one operation in flight.
+func restoreNext() {
+	if ser == nil {
+		refreshDir()
+		return
+	}
+	for i, d := range docs {
+		if !d.pending {
+			continue
+		}
+		loadPending(i)
+		return
+	}
+	refreshDir()
 }
 
 // ---- sidebar file browser -------------------------------------------------
@@ -1527,6 +1625,52 @@ func fileRename() {
 	})
 }
 
+func showRecent() {
+	if recentWin == nil {
+		recentWin = Toplevel()
+		recentWin.WmTitle("Recent files")
+		recentList = Listbox(Height(10), Width(44), Font(fontFamily, fontSize))
+		open := recentWin.Window.TButton(Txt("Open"), Command(func() { openRecent() }))
+		close := recentWin.Window.TButton(Txt("Close"),
+			Command(func() { WmWithdraw(recentWin.Window) }))
+		Grid(recentList, In(recentWin), Row(0), Column(0), Columnspan(2), Sticky("nsew"))
+		Grid(open, In(recentWin), Row(1), Column(0), Sticky("w"), Padx("0.4m"), Pady("0.2m"))
+		Grid(close, In(recentWin), Row(1), Column(1), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		GridRowConfigure(recentWin.Window, 0, Weight(1))
+		GridColumnConfigure(recentWin.Window, 0, Weight(1))
+		Bind(recentList, "<Double-Button-1>", Command(func() { openRecent() }))
+		Bind(recentList, "<Return>", Command(func() { openRecent() }))
+		Bind(recentWin, "<Escape>", Command(func() { WmWithdraw(recentWin.Window) }))
+		WmProtocol(recentWin.Window, "WM_DELETE_WINDOW",
+			func() { WmWithdraw(recentWin.Window) })
+	}
+	recentList.Delete(0, "end")
+	if len(preferred.Recent) > 0 {
+		items := make([]any, len(preferred.Recent))
+		for i, p := range preferred.Recent {
+			items[i] = p
+		}
+		recentList.Insert("end", items...)
+		recentList.SelectionSet(0)
+	}
+	WmDeiconify(recentWin.Window)
+	Focus(recentList)
+}
+
+func openRecent() {
+	sel := recentList.Curselection()
+	if len(sel) == 0 {
+		return
+	}
+	got := recentList.Get(sel[0])
+	if len(got) == 0 {
+		return
+	}
+	WmWithdraw(recentWin.Window)
+	pathE.Configure(Textvariable(got[0]))
+	openPath(got[0])
+}
+
 // parseLS splits `ls` output into directories (trailing '/') then files.
 func parseLS(out string) []string {
 	var dirs, files []string
@@ -1672,7 +1816,8 @@ func doSave() {
 		}
 		curPath = p
 		preferred.Path = p
-		saveSettings(preferred)
+		addRecent(p)
+		persist()
 		setDirty(false)
 		logf("saved %s", p)
 	}, cancel)

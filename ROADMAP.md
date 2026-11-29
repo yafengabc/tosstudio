@@ -35,7 +35,7 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 ## P2
 
 - [x] Multi-buffer tabs (Ctrl+N/Ctrl+W)
-- [ ] Recent files / full session restore
+- [x] Recent files / tab session restore
 - [x] Go to line
 - [ ] Regex find; tab/space and CRLF/LF settings
 - [x] Bracket matching, current-line highlight

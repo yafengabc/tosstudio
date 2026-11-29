@@ -47,7 +47,11 @@ RIR toolchain.
 - **Current-line highlight and bracket matching**: the caret line is shaded and
   the bracket pair around the caret is marked.
 - **Multiple open files**: tabs above the editor; `Ctrl+N` new buffer,
-  `Ctrl+W` close the active tab (with an unsaved-changes prompt).
+  `Ctrl+W` close the active tab (with an unsaved-changes prompt).  The open
+  tab paths and active tab are restored on the next start; they are marked
+  `…` until Connect loads them from the board.
+- **Recent files**: a list of the last successful Open/Save paths; double-click
+  to reopen.
 - **Auto-indent on Enter**: the new line copies the current line's leading
   whitespace, plus one 4-space level when the code before the caret ends in `{`.
 - **One-click Format** (toolbar **Format**): runs `clang-format` with LLVM style,

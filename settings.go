@@ -11,8 +11,11 @@ import (
 )
 
 type settings struct {
-	Port string `json:"port,omitempty"`
-	Path string `json:"path,omitempty"`
+	Port   string   `json:"port,omitempty"`
+	Path   string   `json:"path,omitempty"`
+	Recent []string `json:"recent,omitempty"`
+	Tabs   []string `json:"tabs,omitempty"`
+	Active int      `json:"active,omitempty"`
 }
 
 func settingsPath() string {
