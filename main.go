@@ -1030,7 +1030,7 @@ func showFind(withReplace bool) {
 		findE = findWin.Window.TEntry(Textvariable(findVar), Width(30))
 		replE = findWin.Window.TEntry(Textvariable(replVar), Width(30))
 		regexVar = Variable("")
-		regexCb := findWin.Window.TCheckbutton(Txt("Regex"), Variable(regexVar))
+		regexCb := findWin.Window.TCheckbutton(Txt("Regex"), regexVar)
 		findLabel := findWin.Window.TLabel(Txt("Find:"))
 		replLabel := findWin.Window.TLabel(Txt("Replace:"))
 		nextBtn := findWin.Window.TButton(Txt("Find next"),
@@ -1752,8 +1752,11 @@ func showSettings() {
 		setWin.WmTitle("Editor settings")
 		setTabE = setWin.Window.TEntry(Textvariable("toseditTabWidth"), Width(6))
 		setSpaces = Variable("")
+		/* Pass the handle itself.  The widget links this object to a Tcl
+		 * variable; wrapping it in Variable(setSpaces) would link a copy,
+		 * and Set/Get on the original then panic "not linked". */
 		spacesCb := setWin.Window.TCheckbutton(Txt("Insert spaces instead of tabs"),
-			Variable(setSpaces))
+			setSpaces)
 		setEOL = setWin.Window.TCombobox(Values("LF CRLF"), Width(6))
 		apply := setWin.Window.TButton(Txt("Apply"), Command(func() { applySettings() }))
 		close := setWin.Window.TButton(Txt("Close"),
