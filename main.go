@@ -61,11 +61,12 @@ var (
 	gutterN  int
 	dirty    bool
 
-	findWin *ToplevelWidget
-	findE   *TEntryWidget
-	replE   *TEntryWidget
-	goWin   *ToplevelWidget
-	goE     *TEntryWidget
+	findWin  *ToplevelWidget
+	findE    *TEntryWidget
+	replE    *TEntryWidget
+	regexVar *VariableOpt
+	goWin    *ToplevelWidget
+	goE      *TEntryWidget
 
 	fileWin    *ToplevelWidget
 	filePathE  *TEntryWidget
@@ -1011,6 +1012,8 @@ func showFind(withReplace bool) {
 		findWin.WmTitle("Find / replace")
 		findE = findWin.Window.TEntry(Textvariable(findVar), Width(30))
 		replE = findWin.Window.TEntry(Textvariable(replVar), Width(30))
+		regexVar = Variable("")
+		regexCb := findWin.Window.TCheckbutton(Txt("Regex"), Variable(regexVar))
 		findLabel := findWin.Window.TLabel(Txt("Find:"))
 		replLabel := findWin.Window.TLabel(Txt("Replace:"))
 		nextBtn := findWin.Window.TButton(Txt("Find next"),
@@ -1026,10 +1029,11 @@ func showFind(withReplace bool) {
 		Grid(findE, In(findWin), Row(0), Column(1), Columnspan(3), Sticky("ew"), Padx("0.2m"), Pady("0.2m"))
 		Grid(replLabel, In(findWin), Row(1), Column(0), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
 		Grid(replE, In(findWin), Row(1), Column(1), Columnspan(3), Sticky("ew"), Padx("0.2m"), Pady("0.2m"))
-		Grid(nextBtn, In(findWin), Row(2), Column(0), Sticky("w"), Padx("0.4m"), Pady("0.2m"))
-		Grid(oneBtn, In(findWin), Row(2), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
-		Grid(allBtn, In(findWin), Row(2), Column(2), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
-		Grid(closeBtn, In(findWin), Row(2), Column(3), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(regexCb, In(findWin), Row(2), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(nextBtn, In(findWin), Row(3), Column(0), Sticky("w"), Padx("0.4m"), Pady("0.2m"))
+		Grid(oneBtn, In(findWin), Row(3), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(allBtn, In(findWin), Row(3), Column(2), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(closeBtn, In(findWin), Row(3), Column(3), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
 		GridColumnConfigure(findWin.Window, 1, Weight(1))
 
 		Bind(findE, "<Return>", Command(func() { findNext() }))
@@ -1089,6 +1093,33 @@ func findPattern() string {
 	return findE.Textvariable()
 }
 
+func regexMode() bool {
+	return regexVar != nil && regexVar.Get() == "1"
+}
+
+func searchForward(pat, from string) string {
+	args := []any{Forward()}
+	if regexMode() {
+		args = append(args, Regexp())
+	}
+	args = append(args, pat, from, "end")
+	return ed.Search(args...)
+}
+
+func matchEnd(start, pat string) string {
+	if regexMode() {
+		text := ed.Get(start, "end")
+		if len(text) > 0 {
+			if re, err := regexp.Compile(pat); err == nil {
+				if loc := re.FindStringIndex(text[0]); loc != nil && loc[0] == 0 {
+					return ed.Index(fmt.Sprintf("%s + %d chars", start, loc[1]))
+				}
+			}
+		}
+	}
+	return ed.Index(fmt.Sprintf("%s + %d chars", start, len([]rune(pat))))
+}
+
 func findNext() {
 	pat := findPattern()
 	if pat == "" {
@@ -1098,10 +1129,10 @@ func findNext() {
 	if ranges := ed.TagRanges("sel"); len(ranges) >= 2 {
 		from = ranges[1]
 	}
-	start := ed.Search(Forward(), pat, from, "end")
+	start := searchForward(pat, from)
 	if start == "" {
 		// Wrap once; keep the current selection if the file has no match.
-		start = ed.Search(Forward(), pat, "1.0", "end")
+		start = searchForward(pat, "1.0")
 	}
 	if start == "" {
 		logf("find: %q not found", pat)
@@ -1111,7 +1142,7 @@ func findNext() {
 }
 
 func selectMatch(start, pat string) {
-	end := ed.Index(fmt.Sprintf("%s + %d chars", start, len([]rune(pat))))
+	end := matchEnd(start, pat)
 	ed.TagRemove("sel", "1.0", "end")
 	ed.TagAdd("sel", start, end)
 	ed.MarkSet("insert", start)
@@ -1142,11 +1173,11 @@ func replaceAll() {
 	pos := "1.0"
 	n := 0
 	for {
-		start := ed.Search(Forward(), pat, pos, "end")
+		start := searchForward(pat, pos)
 		if start == "" {
 			break
 		}
-		end := ed.Index(fmt.Sprintf("%s + %d chars", start, len([]rune(pat))))
+		end := matchEnd(start, pat)
 		ed.Delete(start, end)
 		ed.Insert(start, repl)
 		n++

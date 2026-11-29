@@ -63,7 +63,7 @@ RIR toolchain.
 - **Unsaved-change guard**: the title/status show `*`, and Open/Exit/close ask
   before discarding, so a stray click cannot lose the board-only copy.
 - **Find / replace** (`Ctrl+F`, `Ctrl+H`, `F3`): forward search, replace one,
-  replace all, with a small non-modal dialog.
+  replace all, with a small non-modal dialog and an optional Regex checkbox.
 - **Compile error navigation**: `csc: ... at line N` marks the line, click the
   log line or press `F4` to jump; markers clear on open or a clean compile.
 - **Responsive serial work**: Open/Save/Compile/Run/ls/Connect run on a
@@ -174,8 +174,8 @@ not screenshotted here.
 
 - The completion list is a small fixed-position window, not a caret-anchored
   popup; it still supports Up/Down, Enter, double-click and Esc.
-- Find/replace is literal text (no regex) and searches forward from the caret;
-  `F3` wraps once at the end of the buffer.
+- Regex mode uses Tk's search for the start and Go's regexp for the match
+  length; exotic Tcl-only syntax may highlight a shorter span.
 - A keystroke re-tags only the current line (the whole buffer is re-coloured on
   the next Enter, open, or Format), so editing stays responsive on large files.
 - Reading via `cat` is line/prompt based; a file containing the literal `tos> `

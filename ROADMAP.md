@@ -38,7 +38,7 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 - [x] Recent files / tab session restore
 - [x] Go to line
 - [x] Tab width, tabs/spaces, LF/CRLF save setting
-- [ ] Regex find
+- [x] Regex find
 - [x] Bracket matching, current-line highlight
 - [x] Auto-reconnect after unplug; remember COM port and last path
 - [x] Compile/Run shortcuts: F5 compile, F6 run, F7 native+run
