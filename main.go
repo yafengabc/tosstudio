@@ -88,6 +88,10 @@ var (
 
 	errorLines []int
 	errorIdx   int
+
+	preferred     settings
+	lostPort      string
+	autoReconnect bool
 )
 
 var compileLineRe = regexp.MustCompile(`at line ([0-9]+)`)
@@ -114,8 +118,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-cli" {
 		os.Exit(cliMain(os.Args[2:]))
 	}
+	preferred = loadSettings()
 	_ = ActivateTheme("azure light")
 	buildUI()
+	TclAfter(2*time.Second, watchPorts)
 	App.WmTitle("tosedit — TinyOS C editor")
 	App.Configure(Width(1120), Height(780))
 	App.Wait()
@@ -219,13 +225,17 @@ func buildUI() {
 	tb := TFrame()
 	portList = ListPorts()
 	portCb = tb.Window.TCombobox(Values(strings.Join(portList, " ")), Width(9))
-	if len(portList) > 0 {
+	selectPort(preferred.Port)
+	if portCb.Current(nil) == "" && len(portList) > 0 {
 		portCb.Current(0)
 	}
 	btnPorts := tb.Window.TButton(Txt("↻"), Command(refreshPorts))
 	btnConnect := tb.Window.TButton(Txt("Connect"), Command(doConnect))
 	lblPath := tb.Window.TLabel(Txt(" Path "))
 	pathE = tb.Window.TEntry(Width(30), Textvariable(pathVar))
+	if preferred.Path != "" {
+		pathE.Configure(Textvariable(preferred.Path))
+	}
 	btnOpen := tb.Window.TButton(Txt("Open"), Command(doOpen))
 	btnSave := tb.Window.TButton(Txt("Save"), Command(doSave))
 	btnCompile := tb.Window.TButton(Txt("Compile"), Command(doCompile))
@@ -831,6 +841,8 @@ func doConnect() {
 		return
 	}
 	if ser != nil {
+		autoReconnect = false
+		lostPort = ""
 		ser.Close()
 		ser = nil
 		logf("disconnected")
@@ -843,6 +855,10 @@ func doConnect() {
 		logf("pick a COM port first")
 		return
 	}
+	connectTo(name)
+}
+
+func connectTo(name string) {
 	logf("opening %s ...", name)
 	var opened *Serial
 	startJob("connect "+name,
@@ -854,12 +870,58 @@ func doConnect() {
 		func(_ string, err error) {
 			if err != nil {
 				logf("connect failed: %v", err)
+				lostPort = ""
 				return
 			}
 			ser = opened
+			autoReconnect = true
+			lostPort = ""
+			preferred.Port = name
+			saveSettings(preferred)
 			logf("connected to %s", name)
 			refreshDir()
 		})
+}
+
+// watchPorts notices an unplugged console and reopens the same port when it
+// comes back.  It runs on the Tk thread (TclAfter) and only starts a
+// background job; no serial call is made here.
+func watchPorts() {
+	ports := ListPorts()
+	if len(ports) > 0 {
+		if ser != nil && !containsPort(ports, ser.name) {
+			logf("serial port %s disappeared", ser.name)
+			lostPort = ser.name
+			ser.Close()
+			ser = nil
+			updateStatus()
+		} else if ser == nil && autoReconnect && lostPort != "" &&
+			!jobBusy && containsPort(ports, lostPort) {
+			connectTo(lostPort)
+		}
+	}
+	TclAfter(2*time.Second, watchPorts)
+}
+
+func containsPort(ports []string, name string) bool {
+	for _, p := range ports {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+func selectPort(name string) {
+	if portCb == nil || name == "" {
+		return
+	}
+	for i, p := range portList {
+		if p == name {
+			portCb.Current(i)
+			return
+		}
+	}
 }
 
 // refreshPorts re-enumerates COM ports without closing an active connection.
@@ -945,6 +1007,8 @@ func openPath(p string) {
 		ed.Delete("1.0", "end")
 		ed.Insert("1.0", txt)
 		curPath = p
+		preferred.Path = p
+		saveSettings(preferred)
 		clearCompileErrors()
 		rehighlight()
 		setDirty(false)
@@ -1336,6 +1400,8 @@ func doSave() {
 			return
 		}
 		curPath = p
+		preferred.Path = p
+		saveSettings(preferred)
 		setDirty(false)
 		logf("saved %s", p)
 	}, cancel)

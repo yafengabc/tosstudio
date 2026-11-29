@@ -38,7 +38,7 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 - [x] Go to line
 - [ ] Regex find; tab/space and CRLF/LF settings
 - [ ] Bracket matching, current-line highlight
-- [ ] Auto-reconnect after unplug; remember COM port and last path
+- [x] Auto-reconnect after unplug; remember COM port and last path
 - [ ] Compile/Run shortcuts (`F5`/`F6`?)
 
 ## Out of scope until the board changes

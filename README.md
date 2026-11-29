@@ -63,6 +63,9 @@ RIR toolchain.
   (or Esc in the editor) stops between chunks.
 - **Port refresh** (`↻` beside the COM box): re-enumerates ports without
   closing an active connection.
+- **Remembers the last COM port and board path** in a small user settings
+  file.  If a connected port disappears (unplug/reboot) and comes back, it
+  reconnects automatically; a manual Disconnect disables that.
 - **Left sidebar file browser**: lists the current directory on the board
   (`ls`, directories first, then files); double-click a folder to enter it,
   `..` to go up, double-click a text file to open it. `↻` refreshes; the list
