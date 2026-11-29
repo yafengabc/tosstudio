@@ -285,7 +285,7 @@ func buildUI() {
 		portCb.Current(0)
 	}
 	btn := func(s string, cmd func()) *TButtonWidget {
-		return tb.Window.TButton(Txt(s), Command(cmd), Padding("0.1m"), Width(0))
+		return tb.Window.TButton(Txt(s), Command(cmd), Width(0))
 	}
 	btnPorts := btn("↻", refreshPorts)
 	btnConnect := btn("Connect", doConnect)
