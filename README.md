@@ -38,9 +38,9 @@ RIR toolchain.
   numbers, `//` comments and `/* ... */` block comments (across lines). Tags
   are recomputed on each key release.
 - **Completion on Ctrl+Space**: finds the word before the caret, matches it
-  against C keywords, common libc names and identifiers already in the buffer,
-  and inserts the longest common prefix (or the first candidate). In-place, no
-  popup.
+  against C keywords, common libc names and identifiers already in the buffer.
+  One candidate is inserted directly; several open a list (Up/Down, Enter,
+  double-click, Esc).
 - **Selection, undo/redo, cut/copy/paste, horizontal+vertical scrollbars** —
   supplied by the Tk `Text` widget.
 - **Line-number gutter**, kept in sync with the editor's vertical scroll.
@@ -155,8 +155,8 @@ not screenshotted here.
 
 ## Limitations (v1)
 
-- Completion is in-place (longest common prefix / first match), not a popup list
-  you arrow through.
+- The completion list is a small fixed-position window, not a caret-anchored
+  popup; it still supports Up/Down, Enter, double-click and Esc.
 - Find/replace is literal text (no regex) and searches forward from the caret;
   `F3` wraps once at the end of the buffer.
 - A keystroke re-tags only the current line (the whole buffer is re-coloured on

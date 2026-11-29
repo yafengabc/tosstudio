@@ -70,6 +70,12 @@ var (
 	fileNewE  *TEntryWidget
 	fileMsg   *TLabelWidget
 
+	compWin   *ToplevelWidget
+	compList  *ListboxWidget
+	compLine  int
+	compStart int
+	compEnd   int
+
 	jobBusy    bool
 	jobLabel   string
 	jobDetail  string
@@ -1403,12 +1409,69 @@ func complete() {
 	if len(cands) == 0 {
 		return
 	}
-	ins := commonPrefix(cands)
-	if len(ins) <= len(prefix) {
-		ins = cands[0]
+	if len(cands) == 1 {
+		compLine, compStart, compEnd = ln, start, col
+		applyCompletion(cands[0])
+		return
 	}
-	ed.Delete(fmt.Sprintf("%d.%d", ln, start), fmt.Sprintf("%d.%d", ln, col))
-	ed.Insert(fmt.Sprintf("%d.%d", ln, start), ins)
+	showCompletion(ln, start, col, cands)
+}
+
+func showCompletion(ln, start, end int, cands []string) {
+	if compWin == nil {
+		compWin = Toplevel()
+		compWin.WmTitle("Complete")
+		compList = Listbox(Height(8), Width(28), Font(fontFamily, fontSize))
+		Grid(compList, In(compWin), Row(0), Column(0), Sticky("nsew"))
+		Bind(compList, "<Return>", Command(func() { acceptCompletion() }))
+		Bind(compList, "<Double-Button-1>", Command(func() { acceptCompletion() }))
+		Bind(compList, "<Escape>", Command(func() { WmWithdraw(compWin.Window); Focus(ed) }))
+		WmProtocol(compWin.Window, "WM_DELETE_WINDOW",
+			func() { WmWithdraw(compWin.Window); Focus(ed) })
+	}
+	compLine, compStart, compEnd = ln, start, end
+	compList.Delete(0, "end")
+	items := make([]any, len(cands))
+	for i, c := range cands {
+		items[i] = c
+	}
+	compList.Insert("end", items...)
+	h := len(cands)
+	if h > 10 {
+		h = 10
+	}
+	compList.Configure(Height(h))
+	compList.SelectionClear(0, "end")
+	compList.SelectionSet(0)
+	compList.Activate(0)
+	compList.See(0)
+	WmGeometry(compWin.Window, "+260+240")
+	WmDeiconify(compWin.Window)
+	Focus(compList)
+}
+
+func acceptCompletion() {
+	sel := compList.Curselection()
+	if len(sel) == 0 {
+		return
+	}
+	got := compList.Get(sel[0])
+	if len(got) == 0 {
+		return
+	}
+	applyCompletion(got[0])
+	WmWithdraw(compWin.Window)
+	Focus(ed)
+}
+
+func applyCompletion(ins string) {
+	if ins == "" {
+		return
+	}
+	ed.Delete(fmt.Sprintf("%d.%d", compLine, compStart),
+		fmt.Sprintf("%d.%d", compLine, compEnd))
+	ed.Insert(fmt.Sprintf("%d.%d", compLine, compStart), ins)
+	ed.MarkSet("insert", fmt.Sprintf("%d.%d", compLine, compStart+len([]rune(ins))))
 	rehighlight()
 	setDirty(true)
 }
