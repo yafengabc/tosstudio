@@ -44,6 +44,8 @@ RIR toolchain.
 - **Selection, undo/redo, cut/copy/paste, horizontal+vertical scrollbars** —
   supplied by the Tk `Text` widget.
 - **Line-number gutter**, kept in sync with the editor's vertical scroll.
+- **Current-line highlight and bracket matching**: the caret line is shaded and
+  the bracket pair around the caret is marked.
 - **Auto-indent on Enter**: the new line copies the current line's leading
   whitespace, plus one 4-space level when the code before the caret ends in `{`.
 - **One-click Format** (toolbar **Format**): runs `clang-format` with LLVM style,

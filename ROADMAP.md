@@ -37,9 +37,9 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 - [ ] Multi-buffer tabs / recent files / session restore
 - [x] Go to line
 - [ ] Regex find; tab/space and CRLF/LF settings
-- [ ] Bracket matching, current-line highlight
+- [x] Bracket matching, current-line highlight
 - [x] Auto-reconnect after unplug; remember COM port and last path
-- [ ] Compile/Run shortcuts (`F5`/`F6`?)
+- [x] Compile/Run shortcuts: F5 compile, F6 run, F7 native+run
 
 ## Out of scope until the board changes
 

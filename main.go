@@ -348,12 +348,15 @@ func installTags(t *TextWidget) {
 	t.TagConfigure("num", Foreground("#1750eb"))
 	t.TagConfigure("pre", Foreground("#9e880d"))
 	t.TagConfigure("err", Background("#ffd7d7"), Underline(true))
+	t.TagConfigure("cur", Background("#f5f5f5"))
+	t.TagConfigure("brace", Background("#cfe8ff"), Font(fontFamily, fontSize, "bold"))
 }
 
 func onEdit() {
 	// Keystroke path: keep it O(current line) - a full-buffer re-tag on every
 	// key made large files feel unresponsive.
 	highlightCurrentLine()
+	updateCursorDecorations()
 	if ed.Modified() {
 		setDirty(true)
 	} else {
@@ -362,8 +365,95 @@ func onEdit() {
 	growGutterIfNeeded()
 }
 
-// highlightCurrentLine re-tags only the line the caret is on. Cross-line block
-// comments are corrected by the next full rehighlight (open/format/Enter).
+func updateCursorDecorations() {
+	if ed == nil {
+		return
+	}
+	ed.TagRemove("cur", "1.0", "end")
+	ed.TagRemove("brace", "1.0", "end")
+	ln, col := parseIdx(ed.Index("insert"))
+	ed.TagAdd("cur", fmt.Sprintf("%d.0", ln), fmt.Sprintf("%d.end", ln))
+	matchBrackets(ln, col)
+}
+
+// matchBrackets highlights the pair around the cursor.  It is a plain
+// depth scan over the buffer, not a full C lexer: strings/comments are not
+// excluded, which is acceptable for a visual hint.
+func matchBrackets(ln, col int) {
+	pairs := map[rune]rune{')': '(', ']': '[', '}': '{', '(': ')', '[': ']', '{': '}'}
+	line := ed.Get(fmt.Sprintf("%d.0", ln), fmt.Sprintf("%d.end", ln))
+	if len(line) == 0 {
+		return
+	}
+	runes := []rune(line[0])
+	pick := func(i int) (rune, int) {
+		if i >= 0 && i < len(runes) {
+			if _, ok := pairs[runes[i]]; ok {
+				return runes[i], i
+			}
+		}
+		return 0, -1
+	}
+	ch, at := pick(col)
+	if at < 0 {
+		ch, at = pick(col - 1)
+	}
+	if at < 0 {
+		return
+	}
+	text := []rune(ed.Text())
+	off := 0
+	lines := strings.Split(string(text), "\n")
+	for i := 0; i < ln-1 && i < len(lines); i++ {
+		off += len([]rune(lines[i])) + 1
+	}
+	start := off + at
+	open, close := ch, pairs[ch]
+	forward := true
+	if ch == ')' || ch == ']' || ch == '}' {
+		open, close = pairs[ch], ch
+		forward = false
+	}
+	depth := 1
+	step := 1
+	if !forward {
+		step = -1
+	}
+	for i := start + step; i >= 0 && i < len(text); i += step {
+		switch text[i] {
+		case open:
+			depth++
+		case close:
+			depth--
+		}
+		if depth == 0 {
+			a, b := offsetLineCol(text, start)
+			c, d := offsetLineCol(text, i)
+			ed.TagAdd("brace", fmt.Sprintf("%d.%d", a, b),
+				fmt.Sprintf("%d.%d", a, b+1))
+			ed.TagAdd("brace", fmt.Sprintf("%d.%d", c, d),
+				fmt.Sprintf("%d.%d", c, d+1))
+			return
+		}
+	}
+}
+
+func offsetLineCol(text []rune, off int) (int, int) {
+	ln, col := 1, 0
+	if off > len(text) {
+		off = len(text)
+	}
+	for i := 0; i < off; i++ {
+		if text[i] == '\n' {
+			ln++
+			col = 0
+		} else {
+			col++
+		}
+	}
+	return ln, col
+}
+
 func highlightCurrentLine() {
 	if ed == nil {
 		return
@@ -395,7 +485,6 @@ func highlightCurrentLine() {
 	}
 }
 
-// growGutterIfNeeded rebuilds the gutter only when the line count changed.
 func growGutterIfNeeded() {
 	if ed == nil {
 		return
