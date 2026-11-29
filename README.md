@@ -107,7 +107,8 @@ tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
    the output in the log.
 
 Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Space` complete,
-`Ctrl+F` find, `Ctrl+H` find/replace, `F3` find next, `F4` next compile error.
+`Ctrl+F` find, `Ctrl+H` find/replace, `Ctrl+G` go to line, `F3` find next,
+`F4` next compile error.
 
 ## Board prerequisites
 

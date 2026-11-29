@@ -35,7 +35,8 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 ## P2
 
 - [ ] Multi-buffer tabs / recent files / session restore
-- [ ] Go to line; regex find; tab/space and CRLF/LF settings
+- [x] Go to line
+- [ ] Regex find; tab/space and CRLF/LF settings
 - [ ] Bracket matching, current-line highlight
 - [ ] Auto-reconnect after unplug; remember COM port and last path
 - [ ] Compile/Run shortcuts (`F5`/`F6`?)

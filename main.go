@@ -64,6 +64,8 @@ var (
 	findWin *ToplevelWidget
 	findE   *TEntryWidget
 	replE   *TEntryWidget
+	goWin   *ToplevelWidget
+	goE     *TEntryWidget
 
 	fileWin   *ToplevelWidget
 	filePathE *TEntryWidget
@@ -290,6 +292,7 @@ func buildUI() {
 	Bind(ed, "<Control-o>", Command(func() { doOpen() }))
 	Bind(ed, "<Control-f>", Command(func() { showFind(false) }))
 	Bind(ed, "<Control-h>", Command(func() { showFind(true) }))
+	Bind(ed, "<Control-g>", Command(func() { showGoToLine() }))
 	Bind(ed, "<F3>", Command(func() { findNext() }))
 	Bind(ed, "<F4>", Command(func() { nextError() }))
 	Bind(logw, "<F4>", Command(func() { nextError() }))
@@ -701,6 +704,42 @@ func showFind(withReplace bool) {
 	} else {
 		Focus(findE)
 	}
+}
+
+func showGoToLine() {
+	if goWin == nil {
+		goWin = Toplevel()
+		goWin.WmTitle("Go to line")
+		goE = goWin.Window.TEntry(Textvariable("toseditGoLine"), Width(12))
+		ok := goWin.Window.TButton(Txt("Go"), Command(func() { acceptGoToLine() }))
+		Grid(goE, In(goWin), Row(0), Column(0), Sticky("ew"), Padx("0.4m"), Pady("0.3m"))
+		Grid(ok, In(goWin), Row(0), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.3m"))
+		Bind(goE, "<Return>", Command(func() { acceptGoToLine() }))
+		Bind(goWin, "<Escape>", Command(func() { WmWithdraw(goWin.Window); Focus(ed) }))
+		WmProtocol(goWin.Window, "WM_DELETE_WINDOW",
+			func() { WmWithdraw(goWin.Window); Focus(ed) })
+	}
+	WmDeiconify(goWin.Window)
+	Focus(goE)
+}
+
+func acceptGoToLine() {
+	n, err := strconv.Atoi(strings.TrimSpace(goE.Textvariable()))
+	if err != nil || n < 1 {
+		return
+	}
+	last, _ := parseIdx(ed.Index("end-1c"))
+	if n > last {
+		n = last
+	}
+	idx := fmt.Sprintf("%d.0", n)
+	ed.MarkSet("insert", idx)
+	ed.See(idx)
+	ed.TagRemove("sel", "1.0", "end")
+	ed.TagAdd("sel", idx, fmt.Sprintf("%d.end", n))
+	WmWithdraw(goWin.Window)
+	Focus(ed)
+	updateStatus()
 }
 
 func findPattern() string {
