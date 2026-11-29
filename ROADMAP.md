@@ -1,0 +1,46 @@
+# tosedit roadmap
+
+One item at a time; each item gets its own commit and `go test`/`go vet`/build.
+
+## Done
+
+- [x] Native Tk editor, C highlighting, line gutter, auto-indent, format
+- [x] Left sidebar file browser
+- [x] Unsaved-change guard (`*`, confirm on open/exit/close)
+- [x] Find / replace (`Ctrl+F`, `Ctrl+H`, `F3`)
+- [x] Serial work off the Tk thread (`busy: ...`)
+- [x] COM-port refresh button
+
+## P0
+
+- [x] Compile error navigation
+  - parse `csc: ... at line N`
+  - mark error line(s) in the editor
+  - click an error in the log to jump
+  - `F4` next error, clear markers on open/successful compile
+
+## P1
+
+- [ ] File management: New, Delete, Rename, New folder
+  - guard `/bin`; rename is `cp` + `rm` (the board has no `mv`)
+- [ ] Upload progress + Cancel
+  - chunk counter from `SendFile`, status/progress line
+  - cancel between chunks and on serial timeout
+- [ ] Completion popup
+  - list near the caret; Up/Down, Enter, Esc
+- [ ] Robust text read
+  - read until a unique sentinel, not the shell prompt
+  - keep `cat` as fallback; binary GET needs a board-side command
+
+## P2
+
+- [ ] Multi-buffer tabs / recent files / session restore
+- [ ] Go to line; regex find; tab/space and CRLF/LF settings
+- [ ] Bracket matching, current-line highlight
+- [ ] Auto-reconnect after unplug; remember COM port and last path
+- [ ] Compile/Run shortcuts (`F5`/`F6`?)
+
+## Out of scope until the board changes
+
+- True binary round-trip (`get` with length + CRC) needs a TinyOS-side
+  receiver, not just a host change.

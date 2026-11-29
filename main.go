@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,7 +69,12 @@ var (
 	jobLabel string
 	jobCh    = make(chan jobResult, 1)
 	polling  bool
+
+	errorLines []int
+	errorIdx   int
 )
+
+var compileLineRe = regexp.MustCompile(`at line ([0-9]+)`)
 
 // A serial transfer can take seconds.  Tk is single-goroutine, so the work
 // runs in a goroutine and only the result crosses back through jobCh; the Tk
@@ -267,6 +273,9 @@ func buildUI() {
 	Bind(ed, "<Control-f>", Command(func() { showFind(false) }))
 	Bind(ed, "<Control-h>", Command(func() { showFind(true) }))
 	Bind(ed, "<F3>", Command(func() { findNext() }))
+	Bind(ed, "<F4>", Command(func() { nextError() }))
+	Bind(logw, "<F4>", Command(func() { nextError() }))
+	Bind(logw, "<Button-1>", Command(func(e *Event) { jumpFromLog(e) }))
 	Bind(ed, "<Return>", Command(func(e *Event) { autoIndent(e) }))
 	Bind(fileList, "<Double-Button-1>", Command(func(e *Event) { listActivate() }))
 	Bind(fileList, "<Return>", Command(func(e *Event) { listActivate() }))
@@ -303,6 +312,7 @@ func installTags(t *TextWidget) {
 	t.TagConfigure("chr", Foreground("#067d17"))
 	t.TagConfigure("num", Foreground("#1750eb"))
 	t.TagConfigure("pre", Foreground("#9e880d"))
+	t.TagConfigure("err", Background("#ffd7d7"), Underline(true))
 }
 
 func onEdit() {
@@ -458,6 +468,95 @@ func logf(format string, a ...any) {
 	logw.Insert("end", fmt.Sprintf(format, a...)+"\n")
 	logw.See("end")
 	logw.Configure(State("disabled"))
+}
+
+// ---- compile diagnostics -------------------------------------------------
+
+func clearCompileErrors() {
+	errorLines = nil
+	errorIdx = 0
+	if ed != nil {
+		ed.TagRemove("err", "1.0", "end")
+	}
+}
+
+// applyCompileErrors finds `csc: ... at line N` lines, marks those lines and
+// leaves the first one selected.  The log click handler uses the same regexp.
+func applyCompileErrors(out string) {
+	clearCompileErrors()
+	seen := map[int]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		m := compileLineRe.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n < 1 || seen[n] {
+			continue
+		}
+		seen[n] = true
+		errorLines = append(errorLines, n)
+		ed.TagAdd("err", fmt.Sprintf("%d.0", n), fmt.Sprintf("%d.end", n))
+	}
+	if len(errorLines) == 0 {
+		return
+	}
+	logf("csc: %d error line(s); F4 jumps to the next", len(errorLines))
+	gotoError(0)
+}
+
+func gotoError(i int) {
+	if len(errorLines) == 0 {
+		return
+	}
+	if i < 0 || i >= len(errorLines) {
+		i = 0
+	}
+	errorIdx = i
+	ln := errorLines[i]
+	idx := fmt.Sprintf("%d.0", ln)
+	ed.MarkSet("insert", idx)
+	ed.See(idx)
+	ed.TagRemove("sel", "1.0", "end")
+	ed.TagAdd("sel", idx, fmt.Sprintf("%d.end", ln))
+	Focus(ed)
+	updateStatus()
+}
+
+func nextError() {
+	if len(errorLines) == 0 {
+		logf("no compile errors")
+		return
+	}
+	gotoError((errorIdx + 1) % len(errorLines))
+}
+
+// jumpFromLog maps a click in the log to the first `at line N` on that line.
+func jumpFromLog(e *Event) {
+	idx := logw.Index(fmt.Sprintf("@%d,%d", e.X, e.Y))
+	if idx == "" {
+		return
+	}
+	text := logw.Get(fmt.Sprintf("%s linestart", idx),
+		fmt.Sprintf("%s lineend", idx))
+	if len(text) == 0 || text[0] == "" {
+		return
+	}
+	m := compileLineRe.FindStringSubmatch(text[0])
+	if m == nil {
+		return
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 1 {
+		return
+	}
+	for i, ln := range errorLines {
+		if ln == n {
+			gotoError(i)
+			return
+		}
+	}
+	gotoError(0)
 }
 
 // ---- background jobs ------------------------------------------------------
@@ -753,6 +852,7 @@ func openPath(p string) {
 		ed.Delete("1.0", "end")
 		ed.Insert("1.0", txt)
 		curPath = p
+		clearCompileErrors()
 		rehighlight()
 		setDirty(false)
 		logf("opened %s (%d chars)", p, len(txt))
@@ -956,6 +1056,7 @@ func doCompile() {
 		return s.RunCommand("csc "+src+" "+rir, cmdWait)
 	}, func(out string, err error) {
 		logf("$ csc %s %s\n%s", src, rir, out)
+		applyCompileErrors(out)
 		if err != nil && out == "" {
 			logf("compile failed: %v", err)
 		}

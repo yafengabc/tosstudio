@@ -54,6 +54,8 @@ RIR toolchain.
   before discarding, so a stray click cannot lose the board-only copy.
 - **Find / replace** (`Ctrl+F`, `Ctrl+H`, `F3`): forward search, replace one,
   replace all, with a small non-modal dialog.
+- **Compile error navigation**: `csc: ... at line N` marks the line, click the
+  log line or press `F4` to jump; markers clear on open or a clean compile.
 - **Responsive serial work**: Open/Save/Compile/Run/ls/Connect run on a
   goroutine; the Tk thread only polls the result, so the window keeps painting
   and the status line shows `busy: <operation>`.
@@ -99,7 +101,7 @@ tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
    the output in the log.
 
 Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Space` complete,
-`Ctrl+F` find, `Ctrl+H` find/replace, `F3` find next.
+`Ctrl+F` find, `Ctrl+H` find/replace, `F3` find next, `F4` next compile error.
 
 ## Board prerequisites
 
