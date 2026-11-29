@@ -57,6 +57,11 @@ var (
 	curPath  string
 	curDir   = "/"
 	gutterN  int
+	dirty    bool
+
+	findWin *ToplevelWidget
+	findE   *TEntryWidget
+	replE   *TEntryWidget
 )
 
 var (
@@ -188,8 +193,9 @@ func buildUI() {
 	btnRun := tb.Window.TButton(Txt("Run"), Command(doRun))
 	btnNative := tb.Window.TButton(Txt("Native+Run"), Command(doNative))
 	btnFormat := tb.Window.TButton(Txt("Format"), Command(doFormat))
+	btnFind := tb.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
 	btnLs := tb.Window.TButton(Txt("ls"), Command(doLs))
-	btnExit := tb.Window.TButton(Txt("Exit"), Command(func() { Destroy(App) }))
+	btnExit := tb.Window.TButton(Txt("Exit"), Command(doExit))
 
 	col := 0
 	put := func(w Widget) {
@@ -206,6 +212,7 @@ func buildUI() {
 	put(btnRun)
 	put(btnNative)
 	put(btnFormat)
+	put(btnFind)
 	put(btnLs)
 	put(btnExit)
 
@@ -239,9 +246,13 @@ func buildUI() {
 	Bind(ed, "<Control-space>", Command(func() { complete() }))
 	Bind(ed, "<Control-s>", Command(func() { doSave() }))
 	Bind(ed, "<Control-o>", Command(func() { doOpen() }))
+	Bind(ed, "<Control-f>", Command(func() { showFind(false) }))
+	Bind(ed, "<Control-h>", Command(func() { showFind(true) }))
+	Bind(ed, "<F3>", Command(func() { findNext() }))
 	Bind(ed, "<Return>", Command(func(e *Event) { autoIndent(e) }))
 	Bind(fileList, "<Double-Button-1>", Command(func(e *Event) { listActivate() }))
 	Bind(fileList, "<Return>", Command(func(e *Event) { listActivate() }))
+	WmProtocol(App, "WM_DELETE_WINDOW", doExit)
 	Focus(ed)
 	refreshGutter()
 	updateStatus()
@@ -280,7 +291,11 @@ func onEdit() {
 	// Keystroke path: keep it O(current line) - a full-buffer re-tag on every
 	// key made large files feel unresponsive.
 	highlightCurrentLine()
-	updateStatus()
+	if ed.Modified() {
+		setDirty(true)
+	} else {
+		updateStatus()
+	}
 	growGutterIfNeeded()
 }
 
@@ -367,7 +382,49 @@ func updateStatus() {
 	if p == "" {
 		p = "(no file)"
 	}
-	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s   |   Ln %d, Col %d", conn, p, ln, col)))
+	mark := ""
+	if dirty {
+		mark = " *"
+	}
+	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s%s   |   Ln %d, Col %d", conn, p, mark, ln, col)))
+}
+
+// setDirty updates the title bar and status line.  It is deliberately kept
+// separate from onEdit(): open/save/format also change content without a key.
+func setDirty(v bool) {
+	dirty = v
+	title := "tosedit — TinyOS C editor"
+	if curPath != "" {
+		title = curPath + " — " + title
+	}
+	if v {
+		title = "* " + title
+	}
+	App.WmTitle(title)
+	if ed != nil && !v {
+		ed.SetModified(false)
+	}
+	updateStatus()
+}
+
+// confirmDiscard asks before replacing a modified buffer.  There is no
+// autosave: the board's littlefs is the only copy, so a stray Open/Exit must
+// not silently throw the current text away.
+func confirmDiscard() bool {
+	if !dirty {
+		return true
+	}
+	r := MessageBox(Icon("warning"), Type("okcancel"),
+		Title("Unsaved changes"),
+		Detail("Discard the changes in the editor?"))
+	return r == "ok"
+}
+
+func doExit() {
+	if !confirmDiscard() {
+		return
+	}
+	Destroy(App)
 }
 
 func logf(format string, a ...any) {
@@ -375,6 +432,135 @@ func logf(format string, a ...any) {
 	logw.Insert("end", fmt.Sprintf(format, a...)+"\n")
 	logw.See("end")
 	logw.Configure(State("disabled"))
+}
+
+// ---- find / replace -------------------------------------------------------
+
+const (
+	findVar = "toseditFind"
+	replVar = "toseditReplace"
+)
+
+func showFind(withReplace bool) {
+	if findWin == nil {
+		findWin = Toplevel()
+		findWin.WmTitle("Find / replace")
+		findE = findWin.Window.TEntry(Textvariable(findVar), Width(30))
+		replE = findWin.Window.TEntry(Textvariable(replVar), Width(30))
+		findLabel := findWin.Window.TLabel(Txt("Find:"))
+		replLabel := findWin.Window.TLabel(Txt("Replace:"))
+		nextBtn := findWin.Window.TButton(Txt("Find next"),
+			Command(func() { findNext() }))
+		oneBtn := findWin.Window.TButton(Txt("Replace"),
+			Command(func() { replaceOne() }))
+		allBtn := findWin.Window.TButton(Txt("Replace all"),
+			Command(func() { replaceAll() }))
+		closeBtn := findWin.Window.TButton(Txt("Close"),
+			Command(func() { WmWithdraw(findWin.Window) }))
+
+		Grid(findLabel, In(findWin), Row(0), Column(0), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(findE, In(findWin), Row(0), Column(1), Columnspan(3), Sticky("ew"), Padx("0.2m"), Pady("0.2m"))
+		Grid(replLabel, In(findWin), Row(1), Column(0), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(replE, In(findWin), Row(1), Column(1), Columnspan(3), Sticky("ew"), Padx("0.2m"), Pady("0.2m"))
+		Grid(nextBtn, In(findWin), Row(2), Column(0), Sticky("w"), Padx("0.4m"), Pady("0.2m"))
+		Grid(oneBtn, In(findWin), Row(2), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(allBtn, In(findWin), Row(2), Column(2), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(closeBtn, In(findWin), Row(2), Column(3), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		GridColumnConfigure(findWin.Window, 1, Weight(1))
+
+		Bind(findE, "<Return>", Command(func() { findNext() }))
+		Bind(replE, "<Return>", Command(func() { replaceOne() }))
+		Bind(findWin, "<Escape>", Command(func() { WmWithdraw(findWin.Window) }))
+		WmProtocol(findWin.Window, "WM_DELETE_WINDOW",
+			func() { WmWithdraw(findWin.Window) })
+	}
+	WmDeiconify(findWin.Window)
+	if withReplace {
+		Focus(replE)
+	} else {
+		Focus(findE)
+	}
+}
+
+func findPattern() string {
+	if findE == nil {
+		return ""
+	}
+	return findE.Textvariable()
+}
+
+func findNext() {
+	pat := findPattern()
+	if pat == "" {
+		return
+	}
+	from := ed.Index("insert")
+	if ranges := ed.TagRanges("sel"); len(ranges) >= 2 {
+		from = ranges[1]
+	}
+	start := ed.Search(Forward(), pat, from, "end")
+	if start == "" {
+		// Wrap once; keep the current selection if the file has no match.
+		start = ed.Search(Forward(), pat, "1.0", "end")
+	}
+	if start == "" {
+		logf("find: %q not found", pat)
+		return
+	}
+	selectMatch(start, pat)
+}
+
+func selectMatch(start, pat string) {
+	end := ed.Index(fmt.Sprintf("%s + %d chars", start, len([]rune(pat))))
+	ed.TagRemove("sel", "1.0", "end")
+	ed.TagAdd("sel", start, end)
+	ed.MarkSet("insert", start)
+	ed.See(start)
+}
+
+func replaceOne() {
+	pat := findPattern()
+	if pat == "" {
+		return
+	}
+	ranges := ed.TagRanges("sel")
+	if len(ranges) >= 2 {
+		ed.Delete(ranges[0], ranges[1])
+		ed.Insert(ranges[0], replE.Textvariable())
+		ed.MarkSet("insert", ranges[0])
+		setDirty(true)
+	}
+	findNext()
+}
+
+func replaceAll() {
+	pat := findPattern()
+	if pat == "" {
+		return
+	}
+	repl := replE.Textvariable()
+	pos := "1.0"
+	n := 0
+	for {
+		start := ed.Search(Forward(), pat, pos, "end")
+		if start == "" {
+			break
+		}
+		end := ed.Index(fmt.Sprintf("%s + %d chars", start, len([]rune(pat))))
+		ed.Delete(start, end)
+		ed.Insert(start, repl)
+		n++
+		pos = ed.Index(fmt.Sprintf("%s + %d chars", start, len([]rune(repl))))
+		if pos == "" {
+			break
+		}
+	}
+	if n > 0 {
+		setDirty(true)
+		logf("replaced %d occurrence(s)", n)
+	} else {
+		logf("find: %q not found", pat)
+	}
 }
 
 // ---- serial actions -------------------------------------------------------
@@ -454,6 +640,9 @@ func openPath(p string) {
 	if !requireSerial() {
 		return
 	}
+	if !confirmDiscard() {
+		return
+	}
 	txt, err := ser.ReadFile(p)
 	if err != nil {
 		logf("open %s failed: %v", p, err)
@@ -463,7 +652,7 @@ func openPath(p string) {
 	ed.Insert("1.0", txt)
 	curPath = p
 	rehighlight()
-	updateStatus()
+	setDirty(false)
 	logf("opened %s (%d chars)", p, len(txt))
 }
 
@@ -612,7 +801,7 @@ func doSave() {
 		return
 	}
 	curPath = p
-	updateStatus()
+	setDirty(false)
 	logf("saved %s", p)
 }
 
@@ -714,6 +903,7 @@ func complete() {
 	ed.Delete(fmt.Sprintf("%d.%d", ln, start), fmt.Sprintf("%d.%d", ln, col))
 	ed.Insert(fmt.Sprintf("%d.%d", ln, start), ins)
 	rehighlight()
+	setDirty(true)
 }
 
 func candidates(prefix string) []string {
@@ -868,6 +1058,7 @@ func autoIndent(e *Event) {
 	ed.Insert(p, ins)
 	ed.MarkSet("insert", fmt.Sprintf("%s + %d chars", p, len([]rune(ins))))
 	ed.See("insert")
+	setDirty(true)
 	rehighlight() // structural change: full pass fixes cross-line comment state
 	if e != nil {
 		e.SetReturnCodeBreak() // suppress the Text class <Return> newline
@@ -894,7 +1085,7 @@ func doFormat() {
 	ed.MarkSet("insert", fmt.Sprintf("%d.0", line))
 	ed.See("insert")
 	rehighlight()
-	updateStatus()
+	setDirty(true)
 }
 
 func runClangFormat(src string) (string, error) {
