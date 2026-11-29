@@ -46,6 +46,8 @@ RIR toolchain.
 - **Line-number gutter**, kept in sync with the editor's vertical scroll.
 - **Current-line highlight and bracket matching**: the caret line is shaded and
   the bracket pair around the caret is marked.
+- **Multiple open files**: tabs above the editor; `Ctrl+N` new buffer,
+  `Ctrl+W` close the active tab (with an unsaved-changes prompt).
 - **Auto-indent on Enter**: the new line copies the current line's leading
   whitespace, plus one 4-space level when the code before the caret ends in `{`.
 - **One-click Format** (toolbar **Format**): runs `clang-format` with LLVM style,
@@ -112,8 +114,9 @@ tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
    the output in the log.
 
 Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Space` complete,
-`Ctrl+F` find, `Ctrl+H` find/replace, `Ctrl+G` go to line, `F3` find next,
-`F4` next compile error, `F5` compile, `F6` run, `F7` native+run.
+`Ctrl+N` new tab, `Ctrl+W` close tab, `Ctrl+F` find, `Ctrl+H` find/replace,
+`Ctrl+G` go to line, `F3` find next, `F4` next compile error, `F5` compile,
+`F6` run, `F7` native+run.
 
 ## Board prerequisites
 

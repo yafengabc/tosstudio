@@ -92,7 +92,20 @@ var (
 	preferred     settings
 	lostPort      string
 	autoReconnect bool
+
+	docs      []*document
+	activeDoc int
+	tabBar    *TFrameWidget
+	tabBtns   []*TButtonWidget
 )
+
+type document struct {
+	path   string
+	text   string
+	dirty  bool
+	errors []int
+	cursor string
+}
 
 var compileLineRe = regexp.MustCompile(`at line ([0-9]+)`)
 
@@ -202,6 +215,8 @@ func cliMain(args []string) int {
 }
 
 func buildUI() {
+	docs = []*document{{}}
+	activeDoc = 0
 	fontFamily = detectMonoFont()
 	fmt.Fprintln(os.Stderr, "tosedit: editor font =", fontFamily)
 	var vs, hs *TScrollbarWidget
@@ -268,6 +283,9 @@ func buildUI() {
 	put(btnLs)
 	put(btnExit)
 
+	tabBar = tb.Window.TFrame()
+	Grid(tabBar, In(tb), Row(1), Column(0), Columnspan(12), Sticky("w"))
+
 	statusLb = TLabel(Txt("not connected"))
 
 	// Left sidebar: a browser of the board's files (ls of curDir).
@@ -303,6 +321,8 @@ func buildUI() {
 	Bind(ed, "<Control-f>", Command(func() { showFind(false) }))
 	Bind(ed, "<Control-h>", Command(func() { showFind(true) }))
 	Bind(ed, "<Control-g>", Command(func() { showGoToLine() }))
+	Bind(ed, "<Control-n>", Command(func() { newDoc() }))
+	Bind(ed, "<Control-w>", Command(func() { closeActiveDoc() }))
 	Bind(ed, "<F3>", Command(func() { findNext() }))
 	Bind(ed, "<F4>", Command(func() { nextError() }))
 	Bind(logw, "<F4>", Command(func() { nextError() }))
@@ -317,6 +337,7 @@ func buildUI() {
 	WmProtocol(App, "WM_DELETE_WINDOW", doExit)
 	Focus(ed)
 	refreshGutter()
+	refreshTabs()
 	updateStatus()
 	refreshDir()
 }
@@ -524,6 +545,142 @@ func rehighlight() {
 
 // ---- status / log ---------------------------------------------------------
 
+// ---- documents / tabs -----------------------------------------------------
+
+func saveActiveDoc() {
+	if activeDoc < 0 || activeDoc >= len(docs) || ed == nil {
+		return
+	}
+	d := docs[activeDoc]
+	d.text = ed.Text()
+	d.path = curPath
+	d.dirty = dirty
+	d.errors = append([]int{}, errorLines...)
+	d.cursor = ed.Index("insert")
+}
+
+func loadDoc(i int) {
+	if i < 0 || i >= len(docs) {
+		return
+	}
+	activeDoc = i
+	d := docs[i]
+	ed.Delete("1.0", "end")
+	ed.Insert("1.0", d.text)
+	curPath = d.path
+	dirty = d.dirty
+	errorLines = append([]int{}, d.errors...)
+	errorIdx = 0
+	pathE.Configure(Textvariable(d.path))
+	ed.SetModified(false)
+	paintErrorLines(errorLines)
+	if d.cursor == "" {
+		d.cursor = "1.0"
+	}
+	ed.MarkSet("insert", d.cursor)
+	ed.See(d.cursor)
+	rehighlight()
+	setDirty(d.dirty)
+	refreshTabs()
+}
+
+func switchDoc(i int) {
+	if i == activeDoc || i < 0 || i >= len(docs) {
+		return
+	}
+	saveActiveDoc()
+	loadDoc(i)
+}
+
+func findDoc(path string) int {
+	for i, d := range docs {
+		if d.path == path {
+			return i
+		}
+	}
+	return -1
+}
+
+func tabLabel(d *document) string {
+	name := baseName(d.path)
+	if name == "" {
+		name = "untitled"
+	}
+	if d.dirty {
+		name = "*" + name
+	}
+	return name
+}
+
+func refreshTabs() {
+	if tabBar == nil {
+		return
+	}
+	for len(tabBtns) < len(docs) && len(tabBtns) < 8 {
+		idx := len(tabBtns)
+		b := tabBar.Window.TButton(Width(14), Command(func() { switchDoc(idx) }))
+		tabBtns = append(tabBtns, b)
+	}
+	for i, b := range tabBtns {
+		if i >= len(docs) {
+			GridRemove(b.Window)
+			continue
+		}
+		txt := tabLabel(docs[i])
+		if i == activeDoc {
+			txt = "» " + txt
+		}
+		b.Configure(Txt(txt))
+		Grid(b, In(tabBar), Row(0), Column(i), Padx("0.1m"), Pady("0.1m"), Sticky("w"))
+	}
+}
+
+func newDoc() {
+	saveActiveDoc()
+	docs = append(docs, &document{})
+	loadDoc(len(docs) - 1)
+	Focus(ed)
+}
+
+func closeActiveDoc() {
+	if activeDoc < 0 || activeDoc >= len(docs) {
+		return
+	}
+	saveActiveDoc()
+	if docs[activeDoc].dirty {
+		r := MessageBox(Icon("warning"), Type("okcancel"),
+			Title("Unsaved changes"),
+			Msg("Discard the changes in "+tabLabel(docs[activeDoc])+"?"))
+		if r != "ok" {
+			return
+		}
+	}
+	docs = append(docs[:activeDoc], docs[activeDoc+1:]...)
+	if len(docs) == 0 {
+		docs = []*document{{}}
+	}
+	if activeDoc >= len(docs) {
+		activeDoc = len(docs) - 1
+	}
+	loadDoc(activeDoc)
+}
+
+func confirmAllDiscard() bool {
+	saveActiveDoc()
+	for _, d := range docs {
+		if !d.dirty {
+			continue
+		}
+		r := MessageBox(Icon("warning"), Type("okcancel"),
+			Title("Unsaved changes"),
+			Msg("Discard the changes in "+tabLabel(d)+"?"))
+		if r != "ok" {
+			return false
+		}
+	}
+	return true
+}
+
 func updateStatus() {
 	conn := "not connected"
 	if ser != nil {
@@ -552,6 +709,10 @@ func updateStatus() {
 // separate from onEdit(): open/save/format also change content without a key.
 func setDirty(v bool) {
 	dirty = v
+	if activeDoc >= 0 && activeDoc < len(docs) {
+		docs[activeDoc].dirty = v
+		docs[activeDoc].path = curPath
+	}
 	title := "tosedit — TinyOS C editor"
 	if curPath != "" {
 		title = curPath + " — " + title
@@ -564,6 +725,7 @@ func setDirty(v bool) {
 		ed.SetModified(false)
 	}
 	updateStatus()
+	refreshTabs()
 }
 
 // confirmDiscard asks before replacing a modified buffer.  There is no
@@ -584,7 +746,7 @@ func doExit() {
 		logf("busy: %s (wait for it to finish)", jobLabel)
 		return
 	}
-	if !confirmDiscard() {
+	if !confirmAllDiscard() {
 		return
 	}
 	Destroy(App)
@@ -599,12 +761,20 @@ func logf(format string, a ...any) {
 
 // ---- compile diagnostics -------------------------------------------------
 
+func paintErrorLines(lines []int) {
+	if ed == nil {
+		return
+	}
+	ed.TagRemove("err", "1.0", "end")
+	for _, n := range lines {
+		ed.TagAdd("err", fmt.Sprintf("%d.0", n), fmt.Sprintf("%d.end", n))
+	}
+}
+
 func clearCompileErrors() {
 	errorLines = nil
 	errorIdx = 0
-	if ed != nil {
-		ed.TagRemove("err", "1.0", "end")
-	}
+	paintErrorLines(nil)
 }
 
 // applyCompileErrors finds `csc: ... at line N` lines, marks those lines and
@@ -624,6 +794,9 @@ func applyCompileErrors(out string) {
 		seen[n] = true
 		errorLines = append(errorLines, n)
 		ed.TagAdd("err", fmt.Sprintf("%d.0", n), fmt.Sprintf("%d.end", n))
+	}
+	if activeDoc >= 0 && activeDoc < len(docs) {
+		docs[activeDoc].errors = append([]int{}, errorLines...)
 	}
 	if len(errorLines) == 0 {
 		return
@@ -1085,7 +1258,8 @@ func openPath(p string) {
 	if !requireSerial() {
 		return
 	}
-	if !confirmDiscard() {
+	if i := findDoc(p); i >= 0 {
+		switchDoc(i)
 		return
 	}
 	s := ser
@@ -1096,14 +1270,19 @@ func openPath(p string) {
 			logf("open %s failed: %v", p, err)
 			return
 		}
-		ed.Delete("1.0", "end")
-		ed.Insert("1.0", txt)
-		curPath = p
+		saveActiveDoc()
+		// Reuse the initial empty document rather than keeping an "untitled"
+		// tab around forever.
+		if len(docs) == 1 && docs[0].path == "" && !docs[0].dirty {
+			docs[0] = &document{path: p, text: txt, cursor: "1.0"}
+			activeDoc = 0
+		} else {
+			docs = append(docs, &document{path: p, text: txt, cursor: "1.0"})
+			activeDoc = len(docs) - 1
+		}
+		loadDoc(activeDoc)
 		preferred.Path = p
 		saveSettings(preferred)
-		clearCompileErrors()
-		rehighlight()
-		setDirty(false)
 		logf("opened %s (%d chars)", p, len(txt))
 	})
 }
