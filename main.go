@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	. "modernc.org/tk9.0"
@@ -62,7 +63,22 @@ var (
 	findWin *ToplevelWidget
 	findE   *TEntryWidget
 	replE   *TEntryWidget
+
+	jobBusy  bool
+	jobLabel string
+	jobCh    = make(chan jobResult, 1)
+	polling  bool
 )
+
+// A serial transfer can take seconds.  Tk is single-goroutine, so the work
+// runs in a goroutine and only the result crosses back through jobCh; the Tk
+// thread polls it with TclAfter and applies the UI change there.
+type jobResult struct {
+	label string
+	out   string
+	err   error
+	apply func(string, error)
+}
 
 var (
 	allTags = []string{"cmt", "str", "chr", "num", "kw", "pre"}
@@ -184,6 +200,7 @@ func buildUI() {
 	if len(portList) > 0 {
 		portCb.Current(0)
 	}
+	btnPorts := tb.Window.TButton(Txt("↻"), Command(refreshPorts))
 	btnConnect := tb.Window.TButton(Txt("Connect"), Command(doConnect))
 	lblPath := tb.Window.TLabel(Txt(" Path "))
 	pathE = tb.Window.TEntry(Width(30), Textvariable(pathVar))
@@ -203,6 +220,7 @@ func buildUI() {
 		col++
 	}
 	put(portCb)
+	put(btnPorts)
 	put(btnConnect)
 	put(lblPath)
 	put(pathE)
@@ -386,7 +404,11 @@ func updateStatus() {
 	if dirty {
 		mark = " *"
 	}
-	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s%s   |   Ln %d, Col %d", conn, p, mark, ln, col)))
+	busy := ""
+	if jobBusy {
+		busy = "   |   busy: " + jobLabel
+	}
+	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s%s   |   Ln %d, Col %d%s", conn, p, mark, ln, col, busy)))
 }
 
 // setDirty updates the title bar and status line.  It is deliberately kept
@@ -416,11 +438,15 @@ func confirmDiscard() bool {
 	}
 	r := MessageBox(Icon("warning"), Type("okcancel"),
 		Title("Unsaved changes"),
-		Detail("Discard the changes in the editor?"))
+		Msg("Discard the changes in the editor?"))
 	return r == "ok"
 }
 
 func doExit() {
+	if jobBusy {
+		logf("busy: %s (wait for it to finish)", jobLabel)
+		return
+	}
 	if !confirmDiscard() {
 		return
 	}
@@ -432,6 +458,48 @@ func logf(format string, a ...any) {
 	logw.Insert("end", fmt.Sprintf(format, a...)+"\n")
 	logw.See("end")
 	logw.Configure(State("disabled"))
+}
+
+// ---- background jobs ------------------------------------------------------
+
+// startJob runs a serial operation without freezing Tk.  The worker touches
+// only Serial and its own locals; apply() is called on the Tk thread when the
+// result is polled.
+func startJob(label string, work func() (string, error), apply func(string, error)) bool {
+	if jobBusy {
+		logf("busy: %s", jobLabel)
+		return false
+	}
+	jobBusy = true
+	jobLabel = label
+	updateStatus()
+	go func() {
+		out, err := work()
+		jobCh <- jobResult{label: label, out: out, err: err, apply: apply}
+	}()
+	if !polling {
+		polling = true
+		TclAfter(40*time.Millisecond, pollJobs)
+	}
+	return true
+}
+
+func pollJobs() {
+	select {
+	case r := <-jobCh:
+		jobBusy = false
+		jobLabel = ""
+		if r.apply != nil {
+			r.apply(r.out, r.err)
+		}
+		updateStatus()
+	default:
+	}
+	if jobBusy {
+		TclAfter(40*time.Millisecond, pollJobs)
+	} else {
+		polling = false
+	}
 }
 
 // ---- find / replace -------------------------------------------------------
@@ -566,6 +634,10 @@ func replaceAll() {
 // ---- serial actions -------------------------------------------------------
 
 func doConnect() {
+	if jobBusy {
+		logf("busy: %s", jobLabel)
+		return
+	}
 	if ser != nil {
 		ser.Close()
 		ser = nil
@@ -580,15 +652,38 @@ func doConnect() {
 		return
 	}
 	logf("opening %s ...", name)
-	s, err := OpenSerial(name, 115200)
-	if err != nil {
-		logf("connect failed: %v", err)
-		return
+	var opened *Serial
+	startJob("connect "+name,
+		func() (string, error) {
+			s, err := OpenSerial(name, 115200)
+			opened = s
+			return "", err
+		},
+		func(_ string, err error) {
+			if err != nil {
+				logf("connect failed: %v", err)
+				return
+			}
+			ser = opened
+			logf("connected to %s", name)
+			refreshDir()
+		})
+}
+
+// refreshPorts re-enumerates COM ports without closing an active connection.
+func refreshPorts() {
+	old := selectedPort()
+	portList = ListPorts()
+	portCb.Configure(Values(strings.Join(portList, " ")))
+	for i, p := range portList {
+		if p == old {
+			portCb.Current(i)
+			return
+		}
 	}
-	ser = s
-	logf("connected to %s", name)
-	refreshDir() // populate the sidebar with the board's files
-	updateStatus()
+	if len(portList) > 0 {
+		portCb.Current(0)
+	}
 }
 
 func selectedPort() string {
@@ -614,12 +709,16 @@ func doLs() {
 	if !requireSerial() {
 		return
 	}
-	out, err := ser.RunCommand("ls", cmdWait)
-	if err != nil && out == "" {
-		logf("ls failed: %v", err)
-		return
-	}
-	logf("$ ls\n%s", out)
+	s := ser
+	startJob("ls", func() (string, error) {
+		return s.RunCommand("ls", cmdWait)
+	}, func(out string, err error) {
+		if err != nil && out == "" {
+			logf("ls failed: %v", err)
+			return
+		}
+		logf("$ ls\n%s", out)
+	})
 }
 
 func remotePath() string {
@@ -643,17 +742,21 @@ func openPath(p string) {
 	if !confirmDiscard() {
 		return
 	}
-	txt, err := ser.ReadFile(p)
-	if err != nil {
-		logf("open %s failed: %v", p, err)
-		return
-	}
-	ed.Delete("1.0", "end")
-	ed.Insert("1.0", txt)
-	curPath = p
-	rehighlight()
-	setDirty(false)
-	logf("opened %s (%d chars)", p, len(txt))
+	s := ser
+	startJob("open "+p, func() (string, error) {
+		return s.ReadFile(p)
+	}, func(txt string, err error) {
+		if err != nil {
+			logf("open %s failed: %v", p, err)
+			return
+		}
+		ed.Delete("1.0", "end")
+		ed.Insert("1.0", txt)
+		curPath = p
+		rehighlight()
+		setDirty(false)
+		logf("opened %s (%d chars)", p, len(txt))
+	})
 }
 
 // ---- sidebar file browser -------------------------------------------------
@@ -664,13 +767,22 @@ func refreshDir() {
 		setList(nil)
 		return
 	}
-	out, err := ser.RunCommand("ls "+curDir, cmdWait)
-	if err != nil && out == "" {
-		logf("ls %s: %v", curDir, err)
-		setList(nil)
+	if jobBusy {
+		/* A connect/open/save is already using the port; its apply will
+		 * refresh the sidebar when it finishes. */
 		return
 	}
-	setList(parseLS(out))
+	s, dir := ser, curDir
+	startJob("ls "+dir, func() (string, error) {
+		return s.RunCommand("ls "+dir, cmdWait)
+	}, func(out string, err error) {
+		if err != nil && out == "" {
+			logf("ls %s: %v", dir, err)
+			setList(nil)
+			return
+		}
+		setList(parseLS(out))
+	})
 }
 
 // parseLS splits `ls` output into directories (trailing '/') then files.
@@ -795,14 +907,28 @@ func doSave() {
 	name := tmp.Name()
 	_, _ = tmp.WriteString(ed.Text())
 	tmp.Close()
-	defer os.Remove(name)
-	if err := ser.SendFile(name, p, logf); err != nil {
-		logf("upload failed: %v", err)
-		return
+	s := ser
+	var notes []string
+	ok := startJob("save "+p, func() (string, error) {
+		return "", s.SendFile(name, p, func(f string, a ...any) {
+			notes = append(notes, fmt.Sprintf(f, a...))
+		})
+	}, func(_ string, err error) {
+		os.Remove(name)
+		for _, n := range notes {
+			logf("%s", n)
+		}
+		if err != nil {
+			logf("upload failed: %v", err)
+			return
+		}
+		curPath = p
+		setDirty(false)
+		logf("saved %s", p)
+	})
+	if !ok {
+		os.Remove(name)
 	}
-	curPath = p
-	setDirty(false)
-	logf("saved %s", p)
 }
 
 func currentSrc() string {
@@ -825,11 +951,15 @@ func doCompile() {
 		return
 	}
 	rir := withExt(src, ".rir")
-	out, err := ser.RunCommand("csc "+src+" "+rir, cmdWait)
-	logf("$ csc %s %s\n%s", src, rir, out)
-	if err != nil && out == "" {
-		logf("compile failed: %v", err)
-	}
+	s := ser
+	startJob("csc "+src, func() (string, error) {
+		return s.RunCommand("csc "+src+" "+rir, cmdWait)
+	}, func(out string, err error) {
+		logf("$ csc %s %s\n%s", src, rir, out)
+		if err != nil && out == "" {
+			logf("compile failed: %v", err)
+		}
+	})
 }
 
 func doRun() {
@@ -841,11 +971,15 @@ func doRun() {
 		return
 	}
 	rir := withExt(src, ".rir")
-	out, err := ser.RunCommand("rvm "+rir, cmdWait)
-	logf("$ rvm %s\n%s", rir, out)
-	if err != nil && out == "" {
-		logf("run failed: %v", err)
-	}
+	s := ser
+	startJob("rvm "+rir, func() (string, error) {
+		return s.RunCommand("rvm "+rir, cmdWait)
+	}, func(out string, err error) {
+		logf("$ rvm %s\n%s", rir, out)
+		if err != nil && out == "" {
+			logf("run failed: %v", err)
+		}
+	})
 }
 
 func doNative() {
@@ -858,17 +992,21 @@ func doNative() {
 	}
 	rir := withExt(src, ".rir")
 	bin := "/bin/" + baseName(src)
-	out, err := ser.RunCommand("rcc "+rir+" "+bin, cmdWait)
-	logf("$ rcc %s %s\n%s", rir, bin, out)
-	if err != nil && out == "" {
-		logf("rcc failed: %v", err)
-		return
-	}
-	out2, err := ser.RunCommand(bin, cmdWait)
-	logf("$ %s\n%s", bin, out2)
-	if err != nil && out2 == "" {
-		logf("run failed: %v", err)
-	}
+	s := ser
+	startJob("rcc "+src, func() (string, error) {
+		out, err := s.RunCommand("rcc "+rir+" "+bin, cmdWait)
+		if err != nil && out == "" {
+			return out, err
+		}
+		out2, err2 := s.RunCommand(bin, cmdWait)
+		return "$ rcc " + rir + " " + bin + "\n" + out +
+			"\n$ " + bin + "\n" + out2, err2
+	}, func(out string, err error) {
+		logf("%s", out)
+		if err != nil && out == "" {
+			logf("rcc/run failed: %v", err)
+		}
+	})
 }
 
 // ---- completion -----------------------------------------------------------

@@ -54,6 +54,11 @@ RIR toolchain.
   before discarding, so a stray click cannot lose the board-only copy.
 - **Find / replace** (`Ctrl+F`, `Ctrl+H`, `F3`): forward search, replace one,
   replace all, with a small non-modal dialog.
+- **Responsive serial work**: Open/Save/Compile/Run/ls/Connect run on a
+  goroutine; the Tk thread only polls the result, so the window keeps painting
+  and the status line shows `busy: <operation>`.
+- **Port refresh** (`↻` beside the COM box): re-enumerates ports without
+  closing an active connection.
 - **Left sidebar file browser**: lists the current directory on the board
   (`ls`, directories first, then files); double-click a folder to enter it,
   `..` to go up, double-click a text file to open it. `↻` refreshes; the list
@@ -138,8 +143,8 @@ not screenshotted here.
 - Read uses `cat <path>` and captures up to the next prompt, so it is for
   **text** files (C sources). Binary round-tripping would need a `get` command
   on the board, which is not implemented yet.
-- Serial operations run on the Tk thread, so the window is unresponsive for the
-  duration of a transfer/command (short for small sources).
+- One serial operation runs at a time; a second click while `busy:` is shown is
+  ignored instead of queued.
 
 ## Limitations (v1)
 
