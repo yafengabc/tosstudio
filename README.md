@@ -46,10 +46,11 @@ RIR toolchain.
 - **Line-number gutter**, kept in sync with the editor's vertical scroll.
 - **Current-line highlight and bracket matching**: the caret line is shaded and
   the bracket pair around the caret is marked.
-- **Multiple open files**: tabs above the editor; `Ctrl+N` new buffer,
-  `Ctrl+W` close the active tab (with an unsaved-changes prompt).  The open
-  tab paths and active tab are restored on the next start; they are marked
-  `…` until Connect loads them from the board.
+- **Multiple open files**: tabs above the editor; the toolbar **New** button
+  (or `Ctrl+N`) opens a new buffer, **Close** (or `Ctrl+W`) closes the active
+  tab with an unsaved-changes prompt.  The open tab paths and active tab are
+  restored on the next start; they are marked `…` until Connect loads them
+  from the board.
 - **Editor settings**: Tab width, tabs-vs-spaces, and LF/CRLF line endings
   (the board keeps CRLF files readable; the editor buffer is always LF).
 - **Recent files**: a list of the last successful Open/Save paths; double-click
