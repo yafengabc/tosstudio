@@ -45,14 +45,17 @@ var (
 )
 
 var (
-	ed       *TextWidget
-	gutter   *TextWidget
-	logw     *TextWidget
-	portCb   *TComboboxWidget
-	pathE    *TEntryWidget
-	statusLb *TLabelWidget
-	fileList *ListboxWidget
-	dirLabel *TLabelWidget
+	ed          *TextWidget
+	gutter      *TextWidget
+	logw        *TextWidget
+	portCb      *TComboboxWidget
+	pathE       *TEntryWidget
+	statusLb    *TLabelWidget
+	statusBar   *TFrameWidget
+	btnCancel   *TButtonWidget
+	cancelShown bool
+	fileList    *ListboxWidget
+	dirLabel    *TLabelWidget
 
 	ser      *Serial
 	portList []string
@@ -301,9 +304,6 @@ func buildUI() {
 	btnFormat := row1.Window.TButton(Txt("Format"), Command(doFormat))
 	btnFind := row1.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
 	btnSettings := row1.Window.TButton(Txt("Settings"), Command(func() { showSettings() }))
-	btnCancel := row1.Window.TButton(Txt("Cancel"), Command(cancelJob))
-	btnLs := row1.Window.TButton(Txt("ls"), Command(doLs))
-	btnExit := row1.Window.TButton(Txt("Exit"), Command(doExit))
 
 	col := 0
 	put0 := func(w Widget) {
@@ -332,20 +332,22 @@ func buildUI() {
 	put1(btnFormat)
 	put1(btnFind)
 	put1(btnSettings)
-	put1(btnCancel)
-	put1(btnLs)
-	put1(btnExit)
 
-	Grid(row0, In(tb), Row(0), Column(0), Sticky("ew"))
+	/* Fixed-size rows, left aligned: maximising the window must not stretch
+	 * the path entry and push the first row's buttons away from the second
+	 * row's.  The empty space stays at the right. */
+	Grid(row0, In(tb), Row(0), Column(0), Sticky("w"))
 	Grid(row1, In(tb), Row(1), Column(0), Sticky("w"))
-	/* The path entry absorbs the spare width; everything else stays at its
-	 * natural size, so the two rows never push the window wider. */
-	GridColumnConfigure(row0.Window, 4, Weight(1))
+	GridColumnConfigure(tb.Window, 0, Weight(1))
 
 	tabBar = tb.Window.TFrame()
 	Grid(tabBar, In(tb), Row(2), Column(0), Sticky("w"))
 
-	statusLb = TLabel(Txt("not connected"))
+	statusBar = TFrame()
+	statusLb = statusBar.Window.TLabel(Txt("not connected"))
+	btnCancel = statusBar.Window.TButton(Txt("Cancel"), Command(cancelJob))
+	Grid(statusLb, In(statusBar), Row(0), Column(0), Sticky("w"))
+	GridColumnConfigure(statusBar.Window, 0, Weight(1))
 
 	// Left sidebar: a browser of the board's files (ls of curDir).
 	sb := TFrame()
@@ -369,7 +371,7 @@ func buildUI() {
 	Grid(vs, Row(1), Column(3), Sticky("ns"))
 	Grid(hs, Row(2), Column(2), Sticky("ew"))
 	Grid(logw, Row(3), Column(0), Columnspan(4), Sticky("ew"), Padx("0.4m"), Pady("0.2m"))
-	Grid(statusLb, Row(4), Column(0), Columnspan(4), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
+	Grid(statusBar, Row(4), Column(0), Columnspan(4), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
 	GridRowConfigure(App, 1, Weight(1))
 	GridColumnConfigure(App, 2, Weight(1))
 	GridColumnConfigure(tb.Window, 0, Weight(1))
@@ -799,6 +801,18 @@ func updateStatus() {
 		}
 	}
 	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s%s   |   Ln %d, Col %d%s", conn, p, mark, ln, col, busy)))
+
+	/* Cancel only exists while it can do something: Save/Get install a
+	 * channel, compile/run and the file commands do not. */
+	show := jobBusy && jobCancel != nil
+	if show != cancelShown && btnCancel != nil {
+		cancelShown = show
+		if show {
+			Grid(btnCancel, In(statusBar), Row(0), Column(1), Sticky("e"), Padx("0.3m"))
+		} else {
+			GridRemove(btnCancel.Window)
+		}
+	}
 }
 
 // setDirty updates the title bar and status line.  It is deliberately kept
@@ -1349,22 +1363,6 @@ func requireSerial() bool {
 		return false
 	}
 	return true
-}
-
-func doLs() {
-	if !requireSerial() {
-		return
-	}
-	s := ser
-	startJob("ls", func() (string, error) {
-		return s.RunCommand("ls", cmdWait)
-	}, func(out string, err error) {
-		if err != nil && out == "" {
-			logf("ls failed: %v", err)
-			return
-		}
-		logf("$ ls\n%s", out)
-	})
 }
 
 func remotePath() string {

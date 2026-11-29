@@ -12,7 +12,8 @@ RIR toolchain.
 
 ```
    +------------------------------- tosedit (Tk 9.0 window) ----------------+
-   |  [COM▾] Connect  Path [_______]  Open Save Compile Run Native Format Find ls Exit  |
+   |  [COM▾] Connect  Path [_______]  New Open Get Save Close                |
+   |  Compile  Run  Native+Run  Format  Find  Settings                       |
    |  +-----------------------------------------------------------------+   |
    |  |  C editor (colour tags, selection, undo, scrollbars)            |   |
    |  +-----------------------------------------------------------------+   |
@@ -61,17 +62,18 @@ RIR toolchain.
   4-space indent, column limit 100 on the buffer. If `clang-format` is not found
   it falls back to a built-in brace re-indenter (normalises leading whitespace,
   leaves preprocessor lines at column 0).
-- **Unsaved-change guard**: the title/status show `*`, and Open/Exit/close ask
-  before discarding, so a stray click cannot lose the board-only copy.
+- **Unsaved-change guard**: the title/status show `*`, and Open/window close
+  ask before discarding, so a stray click cannot lose the board-only copy.
 - **Find / replace** (`Ctrl+F`, `Ctrl+H`, `F3`): forward search, replace one,
   replace all, with a small non-modal dialog and an optional Regex checkbox.
 - **Compile error navigation**: `csc: ... at line N` marks the line, click the
   log line or press `F4` to jump; markers clear on open or a clean compile.
-- **Responsive serial work**: Open/Save/Compile/Run/ls/Connect run on a
+- **Responsive serial work**: Open/Save/Compile/Run/Connect run on a
   goroutine; the Tk thread only polls the result, so the window keeps painting
   and the status line shows `busy: <operation>`.
-- **Upload progress + Cancel**: Save reports `done/total` chunks; **Cancel**
-  (or Esc in the editor) stops between chunks.
+- **Upload progress + Cancel**: Save/Get report `done/total`; a **Cancel**
+  button appears in the status bar only while a transfer can still be
+  cancelled (Esc in the editor does the same).
 - **Port refresh** (`↻` beside the COM box): re-enumerates ports without
   closing an active connection.
 - **Remembers the last COM port and board path** in a small user settings
