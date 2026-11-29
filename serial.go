@@ -28,7 +28,10 @@ const (
 	ackWait    = 5 * time.Second
 )
 
-var errTimeout = errors.New("timeout")
+var (
+	errTimeout   = errors.New("timeout")
+	errCancelled = errors.New("cancelled")
+)
 
 type Serial struct {
 	mu   sync.Mutex
@@ -215,8 +218,29 @@ func (s *Serial) waitLine(pred func(string) bool, timeout time.Duration) (string
 	}
 }
 
+func cancelled(ch <-chan struct{}) bool {
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
 // SendFile uploads localPath to remotePath using the rx protocol.
 func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...interface{})) error {
+	return s.SendFileProgress(localPath, remotePath, logf, nil, nil)
+}
+
+// SendFileProgress is SendFile with a chunk progress callback and a cancel
+// channel.  Cancellation is checked between chunks; an in-flight ACK wait is
+// bounded by ackWait.
+func (s *Serial) SendFileProgress(localPath, remotePath string,
+	logf func(string, ...interface{}), progress func(done, total int),
+	cancel <-chan struct{}) error {
 	data, err := os.ReadFile(localPath)
 	if err != nil {
 		return err
@@ -245,7 +269,11 @@ func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...int
 	}
 	sum := crc32.ChecksumIEEE(data)
 	seq := 0
+	total := (len(data) + chunk - 1) / chunk
 	for off := 0; off < len(data); off += chunk {
+		if cancelled(cancel) {
+			return errCancelled
+		}
 		end := off + chunk
 		if end > len(data) {
 			end = len(data)
@@ -275,6 +303,12 @@ func (s *Serial) SendFile(localPath, remotePath string, logf func(string, ...int
 			return fmt.Errorf("chunk %d not acknowledged", seq)
 		}
 		seq++
+		if progress != nil {
+			progress(seq, total)
+		}
+	}
+	if cancelled(cancel) {
+		return errCancelled
 	}
 	if err := s.writePaced([]byte(fmt.Sprintf("E %08x\n", sum))); err != nil {
 		return err

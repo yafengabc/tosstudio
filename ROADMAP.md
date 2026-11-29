@@ -23,9 +23,9 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 
 - [x] File management: New, Delete, Rename, New folder
   - guard `/bin`; rename is `cp` + `rm` (the board has no `mv`)
-- [ ] Upload progress + Cancel
+- [x] Upload progress + Cancel
   - chunk counter from `SendFile`, status/progress line
-  - cancel between chunks and on serial timeout
+  - cancel between chunks; an in-flight ACK wait is bounded by ackWait
 - [ ] Completion popup
   - list near the caret; Up/Down, Enter, Esc
 - [ ] Robust text read

@@ -70,10 +70,13 @@ var (
 	fileNewE  *TEntryWidget
 	fileMsg   *TLabelWidget
 
-	jobBusy  bool
-	jobLabel string
-	jobCh    = make(chan jobResult, 1)
-	polling  bool
+	jobBusy    bool
+	jobLabel   string
+	jobDetail  string
+	jobCancel  chan struct{}
+	jobCh      = make(chan jobResult, 1)
+	progressCh = make(chan string, 16)
+	polling    bool
 
 	errorLines []int
 	errorIdx   int
@@ -222,6 +225,7 @@ func buildUI() {
 	btnNative := tb.Window.TButton(Txt("Native+Run"), Command(doNative))
 	btnFormat := tb.Window.TButton(Txt("Format"), Command(doFormat))
 	btnFind := tb.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
+	btnCancel := tb.Window.TButton(Txt("Cancel"), Command(cancelJob))
 	btnLs := tb.Window.TButton(Txt("ls"), Command(doLs))
 	btnExit := tb.Window.TButton(Txt("Exit"), Command(doExit))
 
@@ -242,6 +246,7 @@ func buildUI() {
 	put(btnNative)
 	put(btnFormat)
 	put(btnFind)
+	put(btnCancel)
 	put(btnLs)
 	put(btnExit)
 
@@ -282,6 +287,7 @@ func buildUI() {
 	Bind(ed, "<F3>", Command(func() { findNext() }))
 	Bind(ed, "<F4>", Command(func() { nextError() }))
 	Bind(logw, "<F4>", Command(func() { nextError() }))
+	Bind(ed, "<Escape>", Command(func() { cancelJob() }))
 	Bind(logw, "<Button-1>", Command(func(e *Event) { jumpFromLog(e) }))
 	Bind(ed, "<Return>", Command(func(e *Event) { autoIndent(e) }))
 	Bind(fileList, "<Double-Button-1>", Command(func(e *Event) { listActivate() }))
@@ -424,6 +430,9 @@ func updateStatus() {
 	busy := ""
 	if jobBusy {
 		busy = "   |   busy: " + jobLabel
+		if jobDetail != "" {
+			busy += " " + jobDetail
+		}
 	}
 	statusLb.Configure(Txt(fmt.Sprintf("%s   |   %s%s   |   Ln %d, Col %d%s", conn, p, mark, ln, col, busy)))
 }
@@ -572,12 +581,18 @@ func jumpFromLog(e *Event) {
 // only Serial and its own locals; apply() is called on the Tk thread when the
 // result is polled.
 func startJob(label string, work func() (string, error), apply func(string, error)) bool {
+	return startJobCancel(label, work, apply, nil)
+}
+
+func startJobCancel(label string, work func() (string, error), apply func(string, error), cancel chan struct{}) bool {
 	if jobBusy {
 		logf("busy: %s", jobLabel)
 		return false
 	}
 	jobBusy = true
 	jobLabel = label
+	jobDetail = ""
+	jobCancel = cancel
 	updateStatus()
 	go func() {
 		out, err := work()
@@ -591,10 +606,22 @@ func startJob(label string, work func() (string, error), apply func(string, erro
 }
 
 func pollJobs() {
+	for {
+		select {
+		case d := <-progressCh:
+			jobDetail = d
+			updateStatus()
+			continue
+		default:
+		}
+		break
+	}
 	select {
 	case r := <-jobCh:
 		jobBusy = false
 		jobLabel = ""
+		jobDetail = ""
+		jobCancel = nil
 		if r.apply != nil {
 			r.apply(r.out, r.err)
 		}
@@ -606,6 +633,20 @@ func pollJobs() {
 	} else {
 		polling = false
 	}
+}
+
+// cancelJob cancels a running transfer (currently Save) at the next chunk.
+func cancelJob() {
+	if !jobBusy {
+		return
+	}
+	if jobCancel == nil {
+		logf("busy: %s cannot be cancelled", jobLabel)
+		return
+	}
+	close(jobCancel)
+	jobCancel = nil
+	logf("cancelling %s ...", jobLabel)
 }
 
 // ---- find / replace -------------------------------------------------------
@@ -1230,10 +1271,16 @@ func doSave() {
 	tmp.Close()
 	s := ser
 	var notes []string
-	ok := startJob("save "+p, func() (string, error) {
-		return "", s.SendFile(name, p, func(f string, a ...any) {
+	cancel := make(chan struct{})
+	ok := startJobCancel("save "+p, func() (string, error) {
+		return "", s.SendFileProgress(name, p, func(f string, a ...any) {
 			notes = append(notes, fmt.Sprintf(f, a...))
-		})
+		}, func(done, total int) {
+			select {
+			case progressCh <- fmt.Sprintf("%d/%d", done, total):
+			default:
+			}
+		}, cancel)
 	}, func(_ string, err error) {
 		os.Remove(name)
 		for _, n := range notes {
@@ -1246,7 +1293,7 @@ func doSave() {
 		curPath = p
 		setDirty(false)
 		logf("saved %s", p)
-	})
+	}, cancel)
 	if !ok {
 		os.Remove(name)
 	}

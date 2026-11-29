@@ -59,6 +59,8 @@ RIR toolchain.
 - **Responsive serial work**: Open/Save/Compile/Run/ls/Connect run on a
   goroutine; the Tk thread only polls the result, so the window keeps painting
   and the status line shows `busy: <operation>`.
+- **Upload progress + Cancel**: Save reports `done/total` chunks; **Cancel**
+  (or Esc in the editor) stops between chunks.
 - **Port refresh** (`↻` beside the COM box): re-enumerates ports without
   closing an active connection.
 - **Left sidebar file browser**: lists the current directory on the board
