@@ -66,6 +66,9 @@ RIR toolchain.
   `..` to go up, double-click a text file to open it. `↻` refreshes; the list
   populates on Connect. Files in `/bin` without a source extension are skipped
   (they are programs, not text).
+- **Board file manager** (`Files`): New file, New folder, Delete and Rename.
+  Rename is `cp` + `rm` because the board has no `mv`; `/bin` edits are
+  refused. Paths with spaces are rejected (the board shell has no quoting).
 - **Edit files on the board over COM**:
   - read with `cat <path>` up to the next `tos> ` prompt;
   - write with the same `rx` protocol `tools/tosput` uses (base64 chunks,

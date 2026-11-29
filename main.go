@@ -65,6 +65,11 @@ var (
 	findE   *TEntryWidget
 	replE   *TEntryWidget
 
+	fileWin   *ToplevelWidget
+	filePathE *TEntryWidget
+	fileNewE  *TEntryWidget
+	fileMsg   *TLabelWidget
+
 	jobBusy  bool
 	jobLabel string
 	jobCh    = make(chan jobResult, 1)
@@ -246,10 +251,12 @@ func buildUI() {
 	sb := TFrame()
 	dirLabel = sb.Window.TLabel(Txt(curDir))
 	refreshBtn := sb.Window.TButton(Txt("↻"), Command(func() { refreshDir() }))
+	filesBtn := sb.Window.TButton(Txt("Files"), Command(func() { showFiles() }))
 	fileList = sb.Window.Listbox(Width(24), Font(fontFamily, fontSize-1))
 	Grid(dirLabel, Row(0), Column(0), Sticky("w"), Padx("0.3m"), Pady("0.2m"))
 	Grid(refreshBtn, Row(0), Column(1), Sticky("e"), Pady("0.2m"))
-	Grid(fileList, Row(1), Column(0), Columnspan(2), Sticky("nsew"))
+	Grid(filesBtn, Row(0), Column(2), Sticky("e"), Pady("0.2m"))
+	Grid(fileList, Row(1), Column(0), Columnspan(3), Sticky("nsew"))
 	GridRowConfigure(sb.Window, 1, Weight(1))
 	GridColumnConfigure(sb.Window, 0, Weight(1))
 
@@ -882,6 +889,220 @@ func refreshDir() {
 			return
 		}
 		setList(parseLS(out))
+	})
+}
+
+// selectedRemote returns the sidebar's current entry as a remote path.
+func selectedRemote() string {
+	sel := fileList.Curselection()
+	if len(sel) == 0 {
+		return ""
+	}
+	got := fileList.Get(sel[0])
+	if len(got) == 0 || got[0] == ".." {
+		return ""
+	}
+	if strings.HasSuffix(got[0], "/") {
+		return joinDir(curDir, strings.TrimSuffix(got[0], "/")) + "/"
+	}
+	return joinDir(curDir, got[0])
+}
+
+// showFiles opens the small board-side file manager.  The board has no `mv`,
+// so rename is copy + remove; that is why the operation is not called atomic.
+func showFiles() {
+	if fileWin == nil {
+		fileWin = Toplevel()
+		fileWin.WmTitle("Board files")
+		filePathE = fileWin.Window.TEntry(Textvariable("toseditFilePath"), Width(34))
+		fileNewE = fileWin.Window.TEntry(Textvariable("toseditFileNew"), Width(34))
+		pathLabel := fileWin.Window.TLabel(Txt("Path:"))
+		newLabel := fileWin.Window.TLabel(Txt("New name:"))
+		fileMsg = fileWin.Window.TLabel(Txt(""))
+		mkFile := fileWin.Window.TButton(Txt("New file"),
+			Command(func() { fileNewFile() }))
+		mkDir := fileWin.Window.TButton(Txt("New folder"),
+			Command(func() { fileNewDir() }))
+		del := fileWin.Window.TButton(Txt("Delete"),
+			Command(func() { fileDelete() }))
+		ren := fileWin.Window.TButton(Txt("Rename"),
+			Command(func() { fileRename() }))
+		close := fileWin.Window.TButton(Txt("Close"),
+			Command(func() { WmWithdraw(fileWin.Window) }))
+
+		Grid(pathLabel, In(fileWin), Row(0), Column(0), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(filePathE, In(fileWin), Row(0), Column(1), Columnspan(4), Sticky("ew"), Padx("0.2m"), Pady("0.2m"))
+		Grid(newLabel, In(fileWin), Row(1), Column(0), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(fileNewE, In(fileWin), Row(1), Column(1), Columnspan(4), Sticky("ew"), Padx("0.2m"), Pady("0.2m"))
+		Grid(mkFile, In(fileWin), Row(2), Column(0), Sticky("w"), Padx("0.4m"), Pady("0.2m"))
+		Grid(mkDir, In(fileWin), Row(2), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(ren, In(fileWin), Row(2), Column(2), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(del, In(fileWin), Row(2), Column(3), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(close, In(fileWin), Row(2), Column(4), Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(fileMsg, In(fileWin), Row(3), Column(0), Columnspan(5), Sticky("w"), Padx("0.4m"), Pady("0.2m"))
+		GridColumnConfigure(fileWin.Window, 1, Weight(1))
+		Bind(fileWin, "<Escape>", Command(func() { WmWithdraw(fileWin.Window) }))
+		WmProtocol(fileWin.Window, "WM_DELETE_WINDOW",
+			func() { WmWithdraw(fileWin.Window) })
+	}
+	p := selectedRemote()
+	if p == "" {
+		p = curPath
+	}
+	if p == "" {
+		p = curDir
+		if p != "/" {
+			p += "/"
+		}
+	}
+	filePathE.Configure(Textvariable(p))
+	fileNewE.Configure(Textvariable(""))
+	fileMsg.Configure(Txt(""))
+	WmDeiconify(fileWin.Window)
+	Focus(filePathE)
+}
+
+func fileField(e *TEntryWidget) string {
+	if e == nil {
+		return ""
+	}
+	return strings.TrimSpace(e.Textvariable())
+}
+
+func filePath() string { return fileField(filePathE) }
+
+func editablePath(p string) bool {
+	if p == "" || p == "/" {
+		logf("file: give a path")
+		return false
+	}
+	if strings.ContainsAny(p, " \t\r\n") {
+		logf("file: spaces are not supported in board paths")
+		return false
+	}
+	if p == "/bin" || strings.HasPrefix(p, "/bin/") {
+		logf("file: refusing to modify %s (programs live under /bin)", p)
+		return false
+	}
+	return true
+}
+
+func fileNewFile() {
+	p := filePath()
+	if !editablePath(p) || strings.HasSuffix(p, "/") {
+		logf("file: New file needs a file path")
+		return
+	}
+	if !requireSerial() {
+		return
+	}
+	tmp, err := os.CreateTemp("", "tosedit-new-*")
+	if err != nil {
+		logf("file: temp: %v", err)
+		return
+	}
+	tmp.Close()
+	s := ser
+	ok := startJob("new "+p, func() (string, error) {
+		return "", s.SendFile(tmp.Name(), p, func(string, ...any) {})
+	}, func(_ string, err error) {
+		os.Remove(tmp.Name())
+		if err != nil {
+			logf("file: create %s: %v", p, err)
+			return
+		}
+		logf("file: created %s", p)
+		refreshDir()
+	})
+	if !ok {
+		os.Remove(tmp.Name())
+	}
+}
+
+func fileNewDir() {
+	p := strings.TrimSuffix(filePath(), "/")
+	if !editablePath(p) || p == "" {
+		return
+	}
+	if !requireSerial() {
+		return
+	}
+	s := ser
+	startJob("mkdir "+p, func() (string, error) {
+		return s.RunCommand("mkdir "+p, cmdWait)
+	}, func(out string, err error) {
+		if strings.Contains(out, "mkdir:") || (err != nil && out == "") {
+			logf("file: mkdir %s failed: %v %s", p, err, strings.TrimSpace(out))
+			return
+		}
+		logf("file: created folder %s", p)
+		refreshDir()
+	})
+}
+
+func fileDelete() {
+	p := strings.TrimSuffix(filePath(), "/")
+	if !editablePath(p) || p == "" {
+		return
+	}
+	if !requireSerial() {
+		return
+	}
+	r := MessageBox(Icon("warning"), Type("yesno"), Title("Delete"),
+		Msg("Delete "+p+" from the board?"))
+	if r != "yes" {
+		return
+	}
+	s := ser
+	startJob("rm "+p, func() (string, error) {
+		return s.RunCommand("rm "+p, cmdWait)
+	}, func(out string, err error) {
+		if strings.Contains(out, "rm:") || (err != nil && out == "") {
+			logf("file: delete %s failed: %v %s", p, err, strings.TrimSpace(out))
+			return
+		}
+		if curPath == p {
+			curPath = ""
+		}
+		logf("file: deleted %s", p)
+		refreshDir()
+	})
+}
+
+func fileRename() {
+	old := strings.TrimSuffix(filePath(), "/")
+	newp := strings.TrimSuffix(fileField(fileNewE), "/")
+	if !editablePath(old) || !editablePath(newp) || old == newp {
+		if old == newp && old != "" {
+			logf("file: old and new name are the same")
+		}
+		return
+	}
+	if !requireSerial() {
+		return
+	}
+	s := ser
+	startJob("rename "+old, func() (string, error) {
+		out, err := s.RunCommand("cp "+old+" "+newp, cmdWait)
+		if err != nil && out == "" {
+			return out, err
+		}
+		if strings.Contains(out, "cp:") {
+			return out, fmt.Errorf("cp failed")
+		}
+		out2, err2 := s.RunCommand("rm "+old, cmdWait)
+		return out + out2, err2
+	}, func(out string, err error) {
+		if err != nil || strings.Contains(out, "rm:") {
+			logf("file: rename %s -> %s failed: %v %s", old, newp, err, strings.TrimSpace(out))
+			return
+		}
+		if curPath == old {
+			curPath = newp
+			pathE.Configure(Textvariable(newp))
+		}
+		logf("file: renamed %s -> %s", old, newp)
+		refreshDir()
 	})
 }
 

@@ -21,7 +21,7 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 
 ## P1
 
-- [ ] File management: New, Delete, Rename, New folder
+- [x] File management: New, Delete, Rename, New folder
   - guard `/bin`; rename is `cp` + `rm` (the board has no `mv`)
 - [ ] Upload progress + Cancel
   - chunk counter from `SendFile`, status/progress line
