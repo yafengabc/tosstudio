@@ -72,7 +72,8 @@ RIR toolchain.
   Rename is `cp` + `rm` because the board has no `mv`; `/bin` edits are
   refused. Paths with spaces are rejected (the board shell has no quoting).
 - **Edit files on the board over COM**:
-  - read with `cat <path>` up to the next `tos> ` prompt;
+  - read with `cat <path>` terminated by a unique `echo` sentinel (a file
+    containing `tos> ` is safe);
   - write with the same `rx` protocol `tools/tosput` uses (base64 chunks,
   stop-and-wait ACK/NAK, final CRC32 over the bytes written to flash).
 - **Compile / run on the board** (RIR toolchain):
@@ -147,9 +148,10 @@ not screenshotted here.
   (base64 **raw**, no padding, 1024-byte chunks) → `ACK`/`NAK`; finally
   `E <crc32hex>` → `DONE <crc32hex> <total>`. Writes are paced at 256 B / 2 ms
   so the board's erase stalls do not overrun its console queue.
-- Read uses `cat <path>` and captures up to the next prompt, so it is for
-  **text** files (C sources). Binary round-tripping would need a `get` command
-  on the board, which is not implemented yet.
+- Read uses `cat <path>` followed by a unique `echo` sentinel, so a file
+  containing the literal `tos> ` no longer truncates.  It is still for **text**
+  files; binary round-tripping needs a board-side `get` with length + CRC,
+  which is not implemented yet.
 - One serial operation runs at a time; a second click while `busy:` is shown is
   ignored instead of queued.
 

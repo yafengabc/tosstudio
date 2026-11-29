@@ -320,11 +320,51 @@ func (s *Serial) SendFileProgress(localPath, remotePath string,
 	return nil
 }
 
-// ReadFile fetches a text file with `cat`, reading up to the next prompt.
+// ReadFile fetches a text file with `cat`, but terminates on a unique
+// sentinel command queued behind it instead of the shell prompt.  A file
+// containing the literal `tos> ` therefore no longer truncates the read.
 func (s *Serial) ReadFile(remotePath string) (string, error) {
-	out, err := s.RunCommand("cat "+remotePath, 15*time.Second)
-	if err != nil && out == "" {
+	if strings.ContainsAny(remotePath, "\r\n") {
+		return "", errors.New("bad remote path")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.port == nil {
+		return "", errors.New("not connected")
+	}
+	if err := s.drainPrompt(); err != nil {
 		return "", err
 	}
-	return out, nil
+	nonce := fmt.Sprintf("__TOSEDIT_%d_%d__", os.Getpid(), time.Now().UnixNano())
+	cmd := "cat " + remotePath + "\necho " + nonce + "\n"
+	if _, err := s.port.Write([]byte(cmd)); err != nil {
+		return "", err
+	}
+	marker := prompt + nonce
+	raw, err := s.readUntil(marker, 15*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", remotePath, err)
+	}
+	// The prompt immediately before the sentinel is the one the shell prints
+	// after cat exits; the sentinel is echoed on the next line.
+	if i := strings.LastIndex(raw, marker); i >= 0 {
+		raw = raw[:i]
+	}
+	// Drop the echoed command lines.  The first is `cat <path>`; the
+	// sentinel command queued behind it is echoed too, before cat's output.
+	for {
+		i := strings.IndexByte(raw, '\n')
+		if i < 0 {
+			break
+		}
+		first := strings.TrimSpace(raw[:i])
+		if strings.HasPrefix(first, "cat ") || strings.Contains(first, nonce) {
+			raw = raw[i+1:]
+			continue
+		}
+		break
+	}
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "")
+	return raw, nil
 }

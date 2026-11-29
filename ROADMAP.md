@@ -28,7 +28,7 @@ One item at a time; each item gets its own commit and `go test`/`go vet`/build.
   - cancel between chunks; an in-flight ACK wait is bounded by ackWait
 - [x] Completion popup
   - small fixed-position list; Up/Down, Enter, double-click, Esc
-- [ ] Robust text read
+- [x] Robust text read
   - read until a unique sentinel, not the shell prompt
   - keep `cat` as fallback; binary GET needs a board-side command
 
