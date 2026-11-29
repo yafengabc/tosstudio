@@ -12,8 +12,7 @@ RIR toolchain.
 
 ```
    +------------------------------- tosedit (Tk 9.0 window) ----------------+
-   |  [COM▾] Connect  Path [_______]  New Open Get Save Close                |
-   |  Compile  Run  Native+Run  Format  Find  Settings                       |
+   |  [COM▾] Connect Path [____] New Open Get Save Close Compile Run Native+Run Format Find Settings |
    |  +-----------------------------------------------------------------+   |
    |  |  C editor (colour tags, selection, undo, scrollbars)            |   |
    |  +-----------------------------------------------------------------+   |

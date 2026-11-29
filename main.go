@@ -278,70 +278,61 @@ func buildUI() {
 	logw.Configure(State("disabled"))
 
 	tb := TFrame()
-	row0 := tb.Window.TFrame()
-	row1 := tb.Window.TFrame()
 	portList = ListPorts()
-	portCb = row0.Window.TCombobox(Values(strings.Join(portList, " ")), Width(9))
+	portCb = tb.Window.TCombobox(Values(strings.Join(portList, " ")), Width(7))
 	selectPort(preferred.Port)
 	if portCb.Current(nil) == "" && len(portList) > 0 {
 		portCb.Current(0)
 	}
-	btnPorts := row0.Window.TButton(Txt("↻"), Command(refreshPorts))
-	btnConnect := row0.Window.TButton(Txt("Connect"), Command(doConnect))
-	lblPath := row0.Window.TLabel(Txt(" Path "))
-	pathE = row0.Window.TEntry(Width(30), Textvariable(pathVar))
+	btn := func(s string, cmd func()) *TButtonWidget {
+		return tb.Window.TButton(Txt(s), Command(cmd), Padding("0.1m"), Width(0))
+	}
+	btnPorts := btn("↻", refreshPorts)
+	btnConnect := btn("Connect", doConnect)
+	lblPath := tb.Window.TLabel(Txt(" Path "))
+	pathE = tb.Window.TEntry(Width(24), Textvariable(pathVar))
 	if preferred.Path != "" {
 		pathE.Configure(Textvariable(preferred.Path))
 	}
-	btnNew := row0.Window.TButton(Txt("New"), Command(newDoc))
-	btnOpen := row0.Window.TButton(Txt("Open"), Command(doOpen))
-	btnGet := row0.Window.TButton(Txt("Get"), Command(doGet))
-	btnSave := row0.Window.TButton(Txt("Save"), Command(doSave))
-	btnClose := row0.Window.TButton(Txt("Close"), Command(closeActiveDoc))
-	btnCompile := row1.Window.TButton(Txt("Compile"), Command(doCompile))
-	btnRun := row1.Window.TButton(Txt("Run"), Command(doRun))
-	btnNative := row1.Window.TButton(Txt("Native+Run"), Command(doNative))
-	btnFormat := row1.Window.TButton(Txt("Format"), Command(doFormat))
-	btnFind := row1.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
-	btnSettings := row1.Window.TButton(Txt("Settings"), Command(func() { showSettings() }))
+	btnNew := btn("New", newDoc)
+	btnOpen := btn("Open", doOpen)
+	btnGet := btn("Get", doGet)
+	btnSave := btn("Save", doSave)
+	btnClose := btn("Close", closeActiveDoc)
+	btnCompile := btn("Compile", doCompile)
+	btnRun := btn("Run", doRun)
+	btnNative := btn("Native+Run", doNative)
+	btnFormat := btn("Format", doFormat)
+	btnFind := btn("Find", func() { showFind(false) })
+	btnSettings := btn("Settings", func() { showSettings() })
 
+	/* One row, left aligned, compact: the extra width on a maximised window
+	 * stays on the right instead of stretching the path entry and spreading
+	 * the buttons. */
 	col := 0
-	put0 := func(w Widget) {
-		Grid(w, In(row0), Row(0), Column(col), Padx("0.35m"), Pady("0.35m"), Sticky("w"))
+	put := func(w Widget) {
+		Grid(w, Row(0), Column(col), Padx("0.12m"), Pady("0.3m"), Sticky("w"))
 		col++
 	}
-	put0(portCb)
-	put0(btnPorts)
-	put0(btnConnect)
-	put0(lblPath)
-	put0(pathE)
-	put0(btnNew)
-	put0(btnOpen)
-	put0(btnGet)
-	put0(btnSave)
-	put0(btnClose)
-
-	col = 0
-	put1 := func(w Widget) {
-		Grid(w, In(row1), Row(0), Column(col), Padx("0.35m"), Pady("0.35m"), Sticky("w"))
-		col++
-	}
-	put1(btnCompile)
-	put1(btnRun)
-	put1(btnNative)
-	put1(btnFormat)
-	put1(btnFind)
-	put1(btnSettings)
-
-	/* Fixed-size rows, left aligned: maximising the window must not stretch
-	 * the path entry and push the first row's buttons away from the second
-	 * row's.  The empty space stays at the right. */
-	Grid(row0, In(tb), Row(0), Column(0), Sticky("w"))
-	Grid(row1, In(tb), Row(1), Column(0), Sticky("w"))
-	GridColumnConfigure(tb.Window, 0, Weight(1))
+	put(portCb)
+	put(btnPorts)
+	put(btnConnect)
+	put(lblPath)
+	put(pathE)
+	put(btnNew)
+	put(btnOpen)
+	put(btnGet)
+	put(btnSave)
+	put(btnClose)
+	put(btnCompile)
+	put(btnRun)
+	put(btnNative)
+	put(btnFormat)
+	put(btnFind)
+	put(btnSettings)
 
 	tabBar = tb.Window.TFrame()
-	Grid(tabBar, In(tb), Row(2), Column(0), Sticky("w"))
+	Grid(tabBar, In(tb), Row(1), Column(0), Columnspan(col), Sticky("w"))
 
 	statusBar = TFrame()
 	statusLb = statusBar.Window.TLabel(Txt("not connected"))
@@ -374,7 +365,6 @@ func buildUI() {
 	Grid(statusBar, Row(4), Column(0), Columnspan(4), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
 	GridRowConfigure(App, 1, Weight(1))
 	GridColumnConfigure(App, 2, Weight(1))
-	GridColumnConfigure(tb.Window, 0, Weight(1))
 
 	Bind(ed, "<KeyRelease>", Command(func() { onEdit() }))
 	Bind(ed, "<ButtonRelease-1>", Command(func() { updateStatus() }))
