@@ -73,6 +73,10 @@ var (
 	fileMsg    *TLabelWidget
 	recentWin  *ToplevelWidget
 	recentList *ListboxWidget
+	setWin     *ToplevelWidget
+	setTabE    *TEntryWidget
+	setSpaces  *VariableOpt
+	setEOL     *TComboboxWidget
 
 	compWin   *ToplevelWidget
 	compList  *ListboxWidget
@@ -135,6 +139,12 @@ func main() {
 		os.Exit(cliMain(os.Args[2:]))
 	}
 	preferred = loadSettings()
+	if preferred.TabWidth < 1 || preferred.TabWidth > 16 {
+		preferred.TabWidth = 4
+	}
+	if preferred.EOL != "crlf" {
+		preferred.EOL = "lf"
+	}
 	_ = ActivateTheme("azure light")
 	buildUI()
 	TclAfter(2*time.Second, watchPorts)
@@ -275,6 +285,7 @@ func buildUI() {
 	btnNative := tb.Window.TButton(Txt("Native+Run"), Command(doNative))
 	btnFormat := tb.Window.TButton(Txt("Format"), Command(doFormat))
 	btnFind := tb.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
+	btnSettings := tb.Window.TButton(Txt("Settings"), Command(func() { showSettings() }))
 	btnCancel := tb.Window.TButton(Txt("Cancel"), Command(cancelJob))
 	btnLs := tb.Window.TButton(Txt("ls"), Command(doLs))
 	btnExit := tb.Window.TButton(Txt("Exit"), Command(doExit))
@@ -296,6 +307,7 @@ func buildUI() {
 	put(btnNative)
 	put(btnFormat)
 	put(btnFind)
+	put(btnSettings)
 	put(btnCancel)
 	put(btnLs)
 	put(btnExit)
@@ -350,6 +362,7 @@ func buildUI() {
 	Bind(ed, "<F7>", Command(func() { doNative() }))
 	Bind(ed, "<Escape>", Command(func() { cancelJob() }))
 	Bind(logw, "<Button-1>", Command(func(e *Event) { jumpFromLog(e) }))
+	Bind(ed, "<Tab>", Command(func(e *Event) { insertTab(e) }))
 	Bind(ed, "<Return>", Command(func(e *Event) { autoIndent(e) }))
 	Bind(fileList, "<Double-Button-1>", Command(func(e *Event) { listActivate() }))
 	Bind(fileList, "<Return>", Command(func(e *Event) { listActivate() }))
@@ -1671,6 +1684,88 @@ func openRecent() {
 	openPath(got[0])
 }
 
+func tabWidth() int {
+	if preferred.TabWidth < 1 || preferred.TabWidth > 16 {
+		return 4
+	}
+	return preferred.TabWidth
+}
+
+func editorEOL() string {
+	if preferred.EOL == "crlf" {
+		return "crlf"
+	}
+	return "lf"
+}
+
+func showSettings() {
+	if setWin == nil {
+		setWin = Toplevel()
+		setWin.WmTitle("Editor settings")
+		setTabE = setWin.Window.TEntry(Textvariable("toseditTabWidth"), Width(6))
+		setSpaces = Variable("")
+		spacesCb := setWin.Window.TCheckbutton(Txt("Insert spaces instead of tabs"),
+			Variable(setSpaces))
+		setEOL = setWin.Window.TCombobox(Values("LF CRLF"), Width(6))
+		apply := setWin.Window.TButton(Txt("Apply"), Command(func() { applySettings() }))
+		close := setWin.Window.TButton(Txt("Close"),
+			Command(func() { WmWithdraw(setWin.Window) }))
+		Grid(setWin.Window.TLabel(Txt("Tab width:")), In(setWin), Row(0), Column(0),
+			Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(setTabE, In(setWin), Row(0), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(spacesCb, In(setWin), Row(1), Column(0), Columnspan(2), Sticky("w"),
+			Padx("0.4m"), Pady("0.2m"))
+		Grid(setWin.Window.TLabel(Txt("Line endings:")), In(setWin), Row(2), Column(0),
+			Sticky("e"), Padx("0.4m"), Pady("0.2m"))
+		Grid(setEOL, In(setWin), Row(2), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.2m"))
+		Grid(apply, In(setWin), Row(3), Column(0), Sticky("w"), Padx("0.4m"), Pady("0.3m"))
+		Grid(close, In(setWin), Row(3), Column(1), Sticky("e"), Padx("0.4m"), Pady("0.3m"))
+		Bind(setWin, "<Escape>", Command(func() { WmWithdraw(setWin.Window) }))
+		WmProtocol(setWin.Window, "WM_DELETE_WINDOW",
+			func() { WmWithdraw(setWin.Window) })
+	}
+	setTabE.Configure(Textvariable(strconv.Itoa(tabWidth())))
+	spaces := "0"
+	if preferred.Spaces {
+		spaces = "1"
+	}
+	setSpaces.Set(spaces)
+	setEOL.Current(0)
+	if editorEOL() == "crlf" {
+		setEOL.Current(1)
+	}
+	WmDeiconify(setWin.Window)
+	Focus(setTabE)
+}
+
+func applySettings() {
+	n, err := strconv.Atoi(strings.TrimSpace(setTabE.Textvariable()))
+	if err == nil && n >= 1 && n <= 16 {
+		preferred.TabWidth = n
+	}
+	preferred.Spaces = setSpaces.Get() == "1"
+	if setEOL.Current(nil) == "1" {
+		preferred.EOL = "crlf"
+	} else {
+		preferred.EOL = "lf"
+	}
+	persist()
+	logf("settings: tab=%d spaces=%v eol=%s", tabWidth(), preferred.Spaces, editorEOL())
+}
+
+func insertTab(e *Event) {
+	n := tabWidth()
+	if preferred.Spaces {
+		ed.Insert("insert", strings.Repeat(" ", n))
+	} else {
+		ed.Insert("insert", "\t")
+	}
+	setDirty(true)
+	if e != nil {
+		e.SetReturnCodeBreak()
+	}
+}
+
 // parseLS splits `ls` output into directories (trailing '/') then files.
 func parseLS(out string) []string {
 	var dirs, files []string
@@ -1773,6 +1868,14 @@ func isBinPath(p string) bool {
 	return d == "bin"
 }
 
+func saveText() string {
+	s := strings.ReplaceAll(ed.Text(), "\r\n", "\n")
+	if editorEOL() == "crlf" {
+		s = strings.ReplaceAll(s, "\n", "\r\n")
+	}
+	return s
+}
+
 func doSave() {
 	if !requireSerial() {
 		return
@@ -1791,7 +1894,7 @@ func doSave() {
 		return
 	}
 	name := tmp.Name()
-	_, _ = tmp.WriteString(ed.Text())
+	_, _ = tmp.WriteString(saveText())
 	tmp.Close()
 	s := ser
 	var notes []string

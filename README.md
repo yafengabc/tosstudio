@@ -50,6 +50,8 @@ RIR toolchain.
   `Ctrl+W` close the active tab (with an unsaved-changes prompt).  The open
   tab paths and active tab are restored on the next start; they are marked
   `…` until Connect loads them from the board.
+- **Editor settings**: Tab width, tabs-vs-spaces, and LF/CRLF line endings
+  (the board keeps CRLF files readable; the editor buffer is always LF).
 - **Recent files**: a list of the last successful Open/Save paths; double-click
   to reopen.
 - **Auto-indent on Enter**: the new line copies the current line's leading

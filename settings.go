@@ -11,11 +11,14 @@ import (
 )
 
 type settings struct {
-	Port   string   `json:"port,omitempty"`
-	Path   string   `json:"path,omitempty"`
-	Recent []string `json:"recent,omitempty"`
-	Tabs   []string `json:"tabs,omitempty"`
-	Active int      `json:"active,omitempty"`
+	Port     string   `json:"port,omitempty"`
+	Path     string   `json:"path,omitempty"`
+	Recent   []string `json:"recent,omitempty"`
+	Tabs     []string `json:"tabs,omitempty"`
+	Active   int      `json:"active,omitempty"`
+	TabWidth int      `json:"tab_width,omitempty"`
+	Spaces   bool     `json:"spaces,omitempty"`
+	EOL      string   `json:"eol,omitempty"` // "lf" (default) or "crlf"
 }
 
 func settingsPath() string {
