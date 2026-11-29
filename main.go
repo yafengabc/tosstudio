@@ -275,61 +275,75 @@ func buildUI() {
 	logw.Configure(State("disabled"))
 
 	tb := TFrame()
+	row0 := tb.Window.TFrame()
+	row1 := tb.Window.TFrame()
 	portList = ListPorts()
-	portCb = tb.Window.TCombobox(Values(strings.Join(portList, " ")), Width(9))
+	portCb = row0.Window.TCombobox(Values(strings.Join(portList, " ")), Width(9))
 	selectPort(preferred.Port)
 	if portCb.Current(nil) == "" && len(portList) > 0 {
 		portCb.Current(0)
 	}
-	btnPorts := tb.Window.TButton(Txt("↻"), Command(refreshPorts))
-	btnConnect := tb.Window.TButton(Txt("Connect"), Command(doConnect))
-	lblPath := tb.Window.TLabel(Txt(" Path "))
-	pathE = tb.Window.TEntry(Width(30), Textvariable(pathVar))
+	btnPorts := row0.Window.TButton(Txt("↻"), Command(refreshPorts))
+	btnConnect := row0.Window.TButton(Txt("Connect"), Command(doConnect))
+	lblPath := row0.Window.TLabel(Txt(" Path "))
+	pathE = row0.Window.TEntry(Width(30), Textvariable(pathVar))
 	if preferred.Path != "" {
 		pathE.Configure(Textvariable(preferred.Path))
 	}
-	btnNew := tb.Window.TButton(Txt("New"), Command(newDoc))
-	btnOpen := tb.Window.TButton(Txt("Open"), Command(doOpen))
-	btnGet := tb.Window.TButton(Txt("Get"), Command(doGet))
-	btnSave := tb.Window.TButton(Txt("Save"), Command(doSave))
-	btnClose := tb.Window.TButton(Txt("Close"), Command(closeActiveDoc))
-	btnCompile := tb.Window.TButton(Txt("Compile"), Command(doCompile))
-	btnRun := tb.Window.TButton(Txt("Run"), Command(doRun))
-	btnNative := tb.Window.TButton(Txt("Native+Run"), Command(doNative))
-	btnFormat := tb.Window.TButton(Txt("Format"), Command(doFormat))
-	btnFind := tb.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
-	btnSettings := tb.Window.TButton(Txt("Settings"), Command(func() { showSettings() }))
-	btnCancel := tb.Window.TButton(Txt("Cancel"), Command(cancelJob))
-	btnLs := tb.Window.TButton(Txt("ls"), Command(doLs))
-	btnExit := tb.Window.TButton(Txt("Exit"), Command(doExit))
+	btnNew := row0.Window.TButton(Txt("New"), Command(newDoc))
+	btnOpen := row0.Window.TButton(Txt("Open"), Command(doOpen))
+	btnGet := row0.Window.TButton(Txt("Get"), Command(doGet))
+	btnSave := row0.Window.TButton(Txt("Save"), Command(doSave))
+	btnClose := row0.Window.TButton(Txt("Close"), Command(closeActiveDoc))
+	btnCompile := row1.Window.TButton(Txt("Compile"), Command(doCompile))
+	btnRun := row1.Window.TButton(Txt("Run"), Command(doRun))
+	btnNative := row1.Window.TButton(Txt("Native+Run"), Command(doNative))
+	btnFormat := row1.Window.TButton(Txt("Format"), Command(doFormat))
+	btnFind := row1.Window.TButton(Txt("Find"), Command(func() { showFind(false) }))
+	btnSettings := row1.Window.TButton(Txt("Settings"), Command(func() { showSettings() }))
+	btnCancel := row1.Window.TButton(Txt("Cancel"), Command(cancelJob))
+	btnLs := row1.Window.TButton(Txt("ls"), Command(doLs))
+	btnExit := row1.Window.TButton(Txt("Exit"), Command(doExit))
 
 	col := 0
-	put := func(w Widget) {
-		Grid(w, Row(0), Column(col), Padx("0.35m"), Pady("0.35m"), Sticky("w"))
+	put0 := func(w Widget) {
+		Grid(w, In(row0), Row(0), Column(col), Padx("0.35m"), Pady("0.35m"), Sticky("w"))
 		col++
 	}
-	put(portCb)
-	put(btnPorts)
-	put(btnConnect)
-	put(lblPath)
-	put(pathE)
-	put(btnNew)
-	put(btnOpen)
-	put(btnGet)
-	put(btnSave)
-	put(btnClose)
-	put(btnCompile)
-	put(btnRun)
-	put(btnNative)
-	put(btnFormat)
-	put(btnFind)
-	put(btnSettings)
-	put(btnCancel)
-	put(btnLs)
-	put(btnExit)
+	put0(portCb)
+	put0(btnPorts)
+	put0(btnConnect)
+	put0(lblPath)
+	put0(pathE)
+	put0(btnNew)
+	put0(btnOpen)
+	put0(btnGet)
+	put0(btnSave)
+	put0(btnClose)
+
+	col = 0
+	put1 := func(w Widget) {
+		Grid(w, In(row1), Row(0), Column(col), Padx("0.35m"), Pady("0.35m"), Sticky("w"))
+		col++
+	}
+	put1(btnCompile)
+	put1(btnRun)
+	put1(btnNative)
+	put1(btnFormat)
+	put1(btnFind)
+	put1(btnSettings)
+	put1(btnCancel)
+	put1(btnLs)
+	put1(btnExit)
+
+	Grid(row0, In(tb), Row(0), Column(0), Sticky("ew"))
+	Grid(row1, In(tb), Row(1), Column(0), Sticky("w"))
+	/* The path entry absorbs the spare width; everything else stays at its
+	 * natural size, so the two rows never push the window wider. */
+	GridColumnConfigure(row0.Window, 4, Weight(1))
 
 	tabBar = tb.Window.TFrame()
-	Grid(tabBar, In(tb), Row(1), Column(0), Columnspan(12), Sticky("w"))
+	Grid(tabBar, In(tb), Row(2), Column(0), Sticky("w"))
 
 	statusLb = TLabel(Txt("not connected"))
 
@@ -358,7 +372,7 @@ func buildUI() {
 	Grid(statusLb, Row(4), Column(0), Columnspan(4), Sticky("ew"), Padx("0.5m"), Pady("0.2m"))
 	GridRowConfigure(App, 1, Weight(1))
 	GridColumnConfigure(App, 2, Weight(1))
-	GridColumnConfigure(tb.Window, 3, Weight(1))
+	GridColumnConfigure(tb.Window, 0, Weight(1))
 
 	Bind(ed, "<KeyRelease>", Command(func() { onEdit() }))
 	Bind(ed, "<ButtonRelease-1>", Command(func() { updateStatus() }))
@@ -1690,7 +1704,7 @@ func showRecent() {
 	if recentWin == nil {
 		recentWin = Toplevel()
 		recentWin.WmTitle("Recent files")
-		recentList = Listbox(Height(10), Width(44), Font(fontFamily, fontSize))
+		recentList = recentWin.Window.Listbox(Height(10), Width(44), Font(fontFamily, fontSize))
 		open := recentWin.Window.TButton(Txt("Open"), Command(func() { openRecent() }))
 		close := recentWin.Window.TButton(Txt("Close"),
 			Command(func() { WmWithdraw(recentWin.Window) }))
