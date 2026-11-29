@@ -168,8 +168,9 @@ not screenshotted here.
 - Shell prompt is exactly `tos> ` (no newline); command output is read until it.
 - `xfer put`: `xfer put <path>` → `READY <chunk>`; then `D <seq> <len> <b64>`
   (base64 **raw**, no padding, 1024-byte chunks) → `ACK`/`NAK`; finally
-  `E <crc32hex>` → `DONE <crc32hex> <total>`. Writes are paced at 256 B / 2 ms
-  so the board's erase stalls do not overrun its console queue.
+  `E <crc32hex>` → `DONE <crc32hex> <total>`. Writes are paced at 128 B / 2 ms
+  (the native USB CDC input ring is 256 B, 255 usable) so neither the erase
+  stall nor the ring overruns.
 - `xfer get`: `xfer get <path>` → `READY <chunk> <size>`; the board sends the
   same `D` frames and waits for `ACK`; it ends with `E <crc32hex> <total>`,
   the host answers `OK <crc32hex> <total>`, and the board prints `DONE`.

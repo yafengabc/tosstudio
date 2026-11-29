@@ -83,8 +83,13 @@ func (s *Serial) Close() {
 	}
 }
 
+// writePaced sends a protocol line in pieces with small gaps.  128 bytes,
+// not 256: the native USB CDC console has a 256-byte input ring (255
+// usable), so a 256-byte burst loses its last byte on every line and the
+// retry repeats the same loss.  The UART is line-rate limited, so this costs
+// no throughput.
 func (s *Serial) writePaced(b []byte) error {
-	const piece = 256
+	const piece = 128
 	const gap = 2 * time.Millisecond
 	for off := 0; off < len(b); off += piece {
 		end := off + piece
