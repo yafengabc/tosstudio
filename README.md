@@ -1,6 +1,6 @@
-# tosedit — a native C editor for TinyOS
+# tosstudio — a native C editor for TinyOS
 
-`tosedit` is a small **native desktop code editor** for writing TinyOS user
+`tosstudio` is a small **native desktop code editor** for writing TinyOS user
 programs, built on **`modernc.org/tk9.0`** — the cgo-free Go binding to Tcl/Tk
 9.0. Tk's `Text` widget already provides selection, undo/redo, smooth scrolling
 and a system-native look, so the editor is a plain `Text` with colour tags
@@ -11,7 +11,7 @@ line, highlights C, completes words on **Ctrl+Space**, and drives the on-board
 RIR toolchain.
 
 ```
-   +------------------------------- tosedit (Tk 9.0 window) ----------------+
+   +------------------------------- tosstudio (Tk 9.0 window) ----------------+
    |  [COM▾] Connect Path [____] New Open Get Save Close Compile Run Native+Run Format Find Settings |
    |  +-----------------------------------------------------------------+   |
    |  |  C editor (colour tags, selection, undo, scrollbars)            |   |
@@ -101,17 +101,23 @@ RIR toolchain.
 
 ## Build
 
-Requirements: Go 1.24+. **No cgo and no C compiler** — `modernc.org/tk9.0`
+Requirements: Go 1.26+. **No cgo and no C compiler** — `modernc.org/tk9.0`
 is pure Go and bundles Tcl/Tk 9.0.
 
 ```sh
-CGO_ENABLED=0 go build -o tosedit.exe .      # first build fetches tk9.0 + deps
+CGO_ENABLED=0 go build -o tosstudio.exe .      # first build fetches tk9.0 + deps
 # or: sh build.sh
 ```
 
 If the module cache already holds `modernc.org/tk9.0` and its dependencies the
 build is offline. The first build needs network to fetch them (a large pure-Go
 tree: modernc.org/libtcl9.0, libtk9.0, libc, …).
+
+## CI / releases
+
+`.github/workflows/build.yml` runs `go test`/`go vet` and builds
+`tosstudio.exe` on every push. Pushing a `v*` tag also attaches the exe to a
+GitHub Release, so a tag is the whole release process.
 
 ## Use
 
@@ -144,13 +150,13 @@ The image must contain:
 The same serial backend is available without the GUI:
 
 ```sh
-tosedit -cli COM4 ls
-tosedit -cli COM4 dir /        # sidebar's listing: dirs first, then files
-tosedit -cli COM4 dir /etc
-tosedit -cli COM4 cat /s.sh
-tosedit -cli COM4 put local.c /local.c
-tosedit -cli COM4 get /local.c local.c
-tosedit -cli COM4 run "free"
+tosstudio -cli COM4 ls
+tosstudio -cli COM4 dir /        # sidebar's listing: dirs first, then files
+tosstudio -cli COM4 dir /etc
+tosstudio -cli COM4 cat /s.sh
+tosstudio -cli COM4 put local.c /local.c
+tosstudio -cli COM4 get /local.c local.c
+tosstudio -cli COM4 run "free"
 ```
 
 ## Verified on hardware
@@ -200,3 +206,8 @@ not screenshotted here.
 | `highlight.go` | C tokenizer producing per-line colour spans |
 | `highlight_test.go` | unit test for the tokenizer bounds/kinds |
 | `serial.go` | console backend: xfer put/get, cat read, command capture |
+
+## License
+
+Apache-2.0; see `LICENSE` and `NOTICE`.  Third-party modules are listed in
+`THIRD_PARTY_NOTICES.md`.

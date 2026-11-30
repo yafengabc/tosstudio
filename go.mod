@@ -1,4 +1,4 @@
-module tosedit
+module tosstudio
 
 go 1.26.0
 

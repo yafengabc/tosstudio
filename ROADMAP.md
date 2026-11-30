@@ -1,4 +1,4 @@
-# tosedit roadmap
+# tosstudio roadmap
 
 One item at a time; each item gets its own commit and `go test`/`go vet`/build.
 

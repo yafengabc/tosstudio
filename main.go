@@ -1,6 +1,6 @@
 package main
 
-// tosedit — a native C editor for TinyOS user programs, built on modernc.org's
+// tosstudio — a native C editor for TinyOS user programs, built on modernc.org's
 // cgo-free Tk 9.0.  Tk's Text widget already gives selection, undo/redo,
 // smooth scrolling and a system-native look, so the editor is a plain Text
 // with colour tags instead of a hand-drawn widget.
@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	pathVar  = "toseditPath"
+	pathVar  = "tosstudioPath"
 	fontSize = 11
 )
 
@@ -152,21 +152,21 @@ func main() {
 	_ = ActivateTheme("azure light")
 	buildUI()
 	TclAfter(2*time.Second, watchPorts)
-	App.WmTitle("tosedit — TinyOS C editor")
+	App.WmTitle("tosstudio — TinyOS C editor")
 	App.Configure(Width(1120), Height(780))
 	App.Wait()
 }
 
 // cliMain exercises the same serial backend without a GUI, for hardware tests:
 //
-//	tosedit -cli COM4 ls
-//	tosedit -cli COM4 cat /etc/rc
-//	tosedit -cli COM4 put local.c /local.c
-//	tosedit -cli COM4 get /local.c local.c
-//	tosedit -cli COM4 run "free"
+//	tosstudio -cli COM4 ls
+//	tosstudio -cli COM4 cat /etc/rc
+//	tosstudio -cli COM4 put local.c /local.c
+//	tosstudio -cli COM4 get /local.c local.c
+//	tosstudio -cli COM4 run "free"
 func cliMain(args []string) int {
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: tosedit -cli <port> ls|dir [path]|cat <path>|put <local> <remote>|get <remote> <local>|run <cmd...>")
+		fmt.Fprintln(os.Stderr, "usage: tosstudio -cli <port> ls|dir [path]|cat <path>|put <local> <remote>|get <remote> <local>|run <cmd...>")
 		return 2
 	}
 	port, cmd, rest := args[0], args[1], args[2:]
@@ -258,7 +258,7 @@ func buildUI() {
 		activeDoc = 0
 	}
 	fontFamily = detectMonoFont()
-	fmt.Fprintln(os.Stderr, "tosedit: editor font =", fontFamily)
+	fmt.Fprintln(os.Stderr, "tosstudio: editor font =", fontFamily)
 	var vs, hs *TScrollbarWidget
 	gutter = Text(Font(fontFamily, fontSize), Width(5), Wrap("none"),
 		State("disabled"), Background("#f3f3f3"), Padx("1m"), Pady("1m"), Borderwidth(0))
@@ -813,7 +813,7 @@ func setDirty(v bool) {
 		docs[activeDoc].dirty = v
 		docs[activeDoc].path = curPath
 	}
-	title := "tosedit — TinyOS C editor"
+	title := "tosstudio — TinyOS C editor"
 	if curPath != "" {
 		title = curPath + " — " + title
 	}
@@ -1037,8 +1037,8 @@ func cancelJob() {
 // ---- find / replace -------------------------------------------------------
 
 const (
-	findVar = "toseditFind"
-	replVar = "toseditReplace"
+	findVar = "tosstudioFind"
+	replVar = "tosstudioReplace"
 )
 
 func showFind(withReplace bool) {
@@ -1089,7 +1089,7 @@ func showGoToLine() {
 	if goWin == nil {
 		goWin = Toplevel()
 		goWin.WmTitle("Go to line")
-		goE = goWin.Window.TEntry(Textvariable("toseditGoLine"), Width(12))
+		goE = goWin.Window.TEntry(Textvariable("tosstudioGoLine"), Width(12))
 		ok := goWin.Window.TButton(Txt("Go"), Command(func() { acceptGoToLine() }))
 		Grid(goE, In(goWin), Row(0), Column(0), Sticky("ew"), Padx("0.4m"), Pady("0.3m"))
 		Grid(ok, In(goWin), Row(0), Column(1), Sticky("w"), Padx("0.2m"), Pady("0.3m"))
@@ -1496,8 +1496,8 @@ func showFiles() {
 	if fileWin == nil {
 		fileWin = Toplevel()
 		fileWin.WmTitle("Board files")
-		filePathE = fileWin.Window.TEntry(Textvariable("toseditFilePath"), Width(34))
-		fileNewE = fileWin.Window.TEntry(Textvariable("toseditFileNew"), Width(34))
+		filePathE = fileWin.Window.TEntry(Textvariable("tosstudioFilePath"), Width(34))
+		fileNewE = fileWin.Window.TEntry(Textvariable("tosstudioFileNew"), Width(34))
 		pathLabel := fileWin.Window.TLabel(Txt("Path:"))
 		newLabel := fileWin.Window.TLabel(Txt("New name:"))
 		fileMsg = fileWin.Window.TLabel(Txt(""))
@@ -1578,7 +1578,7 @@ func fileNewFile() {
 	if !requireSerial() {
 		return
 	}
-	tmp, err := os.CreateTemp("", "tosedit-new-*")
+	tmp, err := os.CreateTemp("", "tosstudio-new-*")
 	if err != nil {
 		logf("file: temp: %v", err)
 		return
@@ -1752,7 +1752,7 @@ func showSettings() {
 	if setWin == nil {
 		setWin = Toplevel()
 		setWin.WmTitle("Editor settings")
-		setTabE = setWin.Window.TEntry(Textvariable("toseditTabWidth"), Width(6))
+		setTabE = setWin.Window.TEntry(Textvariable("tosstudioTabWidth"), Width(6))
 		setSpaces = Variable("")
 		/* Pass the handle itself.  The widget links this object to a Tcl
 		 * variable; wrapping it in Variable(setSpaces) would link a copy,
@@ -1988,7 +1988,7 @@ func doSave() {
 		logf("type a remote path first")
 		return
 	}
-	tmp, err := os.CreateTemp("", "tosedit-*.c")
+	tmp, err := os.CreateTemp("", "tosstudio-*.c")
 	if err != nil {
 		logf("temp: %v", err)
 		return

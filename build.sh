@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build tosedit (pure Go, cgo-free: modernc.org/tk9.0).
+# Build tosstudio (pure Go, cgo-free: modernc.org/tk9.0).
 set -e
 cd "$(dirname "$0")"
-CGO_ENABLED=0 go build -o tosedit.exe .
-echo "built $(pwd)/tosedit.exe"
+CGO_ENABLED=0 go build -o tosstudio.exe .
+echo "built $(pwd)/tosstudio.exe"

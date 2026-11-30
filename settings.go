@@ -21,20 +21,34 @@ type settings struct {
 	EOL      string   `json:"eol,omitempty"` // "lf" (default) or "crlf"
 }
 
-func settingsPath() string {
+func configDir() string {
 	dir, err := os.UserConfigDir()
 	if err != nil || dir == "" {
 		home, _ := os.UserHomeDir()
 		dir = home
 	}
-	return filepath.Join(dir, "tosedit", "settings.json")
+	return dir
+}
+
+func settingsPath() string {
+	return filepath.Join(configDir(), "tosstudio", "settings.json")
+}
+
+// legacySettingsPath is the tosedit location.  A rename must not throw the
+// user's port, recent files and tab session away; load falls back to it once
+// and the next save writes the new file.
+func legacySettingsPath() string {
+	return filepath.Join(configDir(), "tosedit", "settings.json")
 }
 
 func loadSettings() settings {
 	var s settings
 	b, err := os.ReadFile(settingsPath())
 	if err != nil {
-		return s
+		b, err = os.ReadFile(legacySettingsPath())
+		if err != nil {
+			return s
+		}
 	}
 	_ = json.Unmarshal(b, &s)
 	return s

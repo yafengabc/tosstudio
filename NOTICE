@@ -1,0 +1,7 @@
+tosstudio
+Copyright 2026 The TinyOS authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This distribution depends on third-party Go modules; their license texts are
+listed in THIRD_PARTY_NOTICES.md and shipped with the module sources.
