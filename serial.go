@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.bug.st/serial"
+	"go.bug.st/serial/enumerator"
 )
 
 const (
@@ -54,6 +55,24 @@ func ListPorts() []string {
 	return ports
 }
 
+// isRP2CDC reports whether name is a Raspberry Pi USB CDC port.  Those gate
+// console output on DTR: with DTR low the board sees "no host" and drops it.
+// The C3 devkit's CH343 is the opposite - DTR/RTS drive its auto-download
+// circuit - so the VID is the discriminator, not the port name.
+func isRP2CDC(name string) bool {
+	ports, err := enumerator.GetDetailedPortsList()
+	if err != nil {
+		return false
+	}
+	for _, p := range ports {
+		if strings.EqualFold(p.Name, name) && p.IsUSB &&
+			strings.EqualFold(strings.TrimPrefix(p.VID, "0x"), "2e8a") {
+			return true
+		}
+	}
+	return false
+}
+
 func OpenSerial(name string, baud int) (*Serial, error) {
 	mode := &serial.Mode{BaudRate: baud, DataBits: 8, Parity: serial.NoParity, StopBits: serial.OneStopBit}
 	p, err := serial.Open(name, mode)
@@ -62,7 +81,9 @@ func OpenSerial(name string, baud int) (*Serial, error) {
 	}
 	// The C3 devkit wires EN/IO0 to DTR/RTS for auto-download; opening the
 	// port pulses them and reboots the board, so drop both and let it boot.
-	_ = p.SetDTR(false)
+	// A native RP2 CDC is the opposite: DTR low reads as "no host" and the
+	// board drops console output, so assert it there.
+	_ = p.SetDTR(isRP2CDC(name))
 	_ = p.SetRTS(false)
 	time.Sleep(1 * time.Second)
 	_ = p.ResetInputBuffer()

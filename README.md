@@ -122,7 +122,10 @@ GitHub Release, so a tag is the whole release process.
 ## Use
 
 1. Pick the COM port in the dropdown, press **Connect** (opening pulses DTR/RTS
-   and the board reboots, so it waits for the `tos> ` shell prompt).
+   and the board reboots, so it waits for the `tos> ` shell prompt).  A
+   Raspberry Pi USB CDC port (`2e8a`) gets DTR asserted automatically, because
+   DTR low reads as "no host" there; the C3 devkit's CH343 keeps it low so the
+   auto-download circuit is not triggered.
 2. Select a file in the **left sidebar** (double-click to open; double-click a
    `dir/` to enter, `..` to go up), or type a remote path and press **Open**.
 3. Edit. **Ctrl+Space** completes the word before the caret.
