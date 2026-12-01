@@ -182,6 +182,10 @@ not screenshotted here.
 - `xfer get`: `xfer get <path>` → `READY <chunk> <size>`; the board sends the
   same `D` frames and waits for `ACK`; it ends with `E <crc32hex> <total>`,
   the host answers `OK <crc32hex> <total>`, and the board prints `DONE`.
+- Console input is read in 4 KiB blocks and split into lines locally; asking
+  the port for one byte per `Read` made every character a kernel round trip
+  (Windows opens an overlapped event per call), which capped a download well
+  below what the USB link can carry.
 - The text reader still uses `cat <path>` followed by a unique `echo` sentinel,
   so a file containing the literal `tos> ` does not truncate.  Use **Get** for
   binary files.

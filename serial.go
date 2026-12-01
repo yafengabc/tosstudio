@@ -12,6 +12,7 @@ package main
 // updated, and ReceiveFile requires the current image.
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -44,6 +45,12 @@ type Serial struct {
 	mu   sync.Mutex
 	port serial.Port
 	name string
+	// rx holds bytes the port delivered beyond what the last line or pattern
+	// needed.  A console read is a syscall: on Windows every Read() opens an
+	// overlapped event and issues a ReadFile, so asking for one byte at a
+	// time put a kernel round trip behind every character of a 1377-byte
+	// xfer line.  Read in blocks and keep the remainder instead.
+	rx []byte
 }
 
 // ListPorts returns the serial ports the driver reports.
@@ -126,29 +133,52 @@ func (s *Serial) writePaced(b []byte) error {
 	return nil
 }
 
+// rxBlock is the read size.  The board answers in 1377-byte xfer lines, so a
+// block covers one line plus the ACK of the one before it; 4 KiB keeps the
+// syscall count per line near one.
+const rxBlock = 4096
+
+// fill reads one more block into s.rx.  It returns errTimeout when the
+// deadline passed with nothing new, nil otherwise; a port error is returned
+// as is.
+func (s *Serial) fill(deadline time.Time) error {
+	var buf [rxBlock]byte
+
+	_ = s.port.SetReadTimeout(50 * time.Millisecond)
+	n, err := s.port.Read(buf[:])
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.rx = append(s.rx, buf[:n]...)
+		return nil
+	}
+	if time.Now().After(deadline) {
+		return errTimeout
+	}
+	return nil
+}
+
 // readUntil reads bytes until pattern appears (no newline needed).
 func (s *Serial) readUntil(pattern string, timeout time.Duration) (string, error) {
 	deadline := time.Now().Add(timeout)
-	var acc []byte
-	buf := make([]byte, 1)
 	for {
-		_ = s.port.SetReadTimeout(50 * time.Millisecond)
-		n, err := s.port.Read(buf)
-		if err == nil && n > 0 {
-			acc = append(acc, buf[0])
-			if strings.Contains(string(acc), pattern) {
-				return string(acc), nil
-			}
-			if len(acc) > 65536 {
-				return string(acc), nil
-			}
-			continue
+		if i := bytes.Index(s.rx, []byte(pattern)); i >= 0 {
+			end := i + len(pattern)
+			out := string(s.rx[:end])
+			s.rx = s.rx[end:]
+			return out, nil
 		}
-		if time.Now().After(deadline) {
-			if len(acc) > 0 {
-				return string(acc), errTimeout
+		if len(s.rx) > 65536 {
+			out := string(s.rx)
+			s.rx = nil
+			return out, nil
+		}
+		if err := s.fill(deadline); err != nil {
+			if err == errTimeout && len(s.rx) > 0 {
+				return string(s.rx), errTimeout
 			}
-			return "", errTimeout
+			return "", err
 		}
 	}
 }
@@ -156,32 +186,30 @@ func (s *Serial) readUntil(pattern string, timeout time.Duration) (string, error
 // readLine reads one \n-terminated line (CR/LF stripped).
 func (s *Serial) readLine(timeout time.Duration) (string, error) {
 	deadline := time.Now().Add(timeout)
-	var acc []byte
-	buf := make([]byte, 1)
 	for {
-		_ = s.port.SetReadTimeout(50 * time.Millisecond)
-		n, err := s.port.Read(buf)
-		if err == nil && n > 0 {
-			acc = append(acc, buf[0])
-			if buf[0] == '\n' {
-				return strings.TrimRight(string(acc), "\r\n"), nil
-			}
-			if len(acc) > 8192 {
+		if i := bytes.IndexByte(s.rx, '\n'); i >= 0 {
+			ln := strings.TrimRight(string(s.rx[:i]), "\r")
+			s.rx = s.rx[i+1:]
+			if len(ln) > 8192 {
 				return "", fmt.Errorf("line too long")
 			}
-			continue
+			return ln, nil
 		}
-		if time.Now().After(deadline) {
-			if len(acc) > 0 {
-				return "", fmt.Errorf("timeout with partial %q", acc)
+		if len(s.rx) > 8192 {
+			return "", fmt.Errorf("line too long")
+		}
+		if err := s.fill(deadline); err != nil {
+			if err == errTimeout && len(s.rx) > 0 {
+				return "", fmt.Errorf("timeout with partial %q", s.rx)
 			}
-			return "", errTimeout
+			return "", err
 		}
 	}
 }
 
 func (s *Serial) drainPrompt() error {
 	_ = s.port.ResetInputBuffer()
+	s.rx = nil
 	_, _ = s.port.Write([]byte("\n"))
 	if _, err := s.readUntil(prompt, promptWait); err == nil {
 		return nil
