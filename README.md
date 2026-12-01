@@ -184,8 +184,10 @@ not screenshotted here.
   the host answers `OK <crc32hex> <total>`, and the board prints `DONE`.
 - Console input is read in 4 KiB blocks and split into lines locally; asking
   the port for one byte per `Read` made every character a kernel round trip
-  (Windows opens an overlapped event per call), which capped a download well
-  below what the USB link can carry.
+  (Windows opens an overlapped event per call). Each read waits 4 ms, not the
+  50 ms an idle line would otherwise cost: the Windows driver only completes a
+  `Read` when the buffer is full or the timeout expires, and with stop-and-wait
+  that delay sits between every xfer chunk and its ACK.
 - The text reader still uses `cat <path>` followed by a unique `echo` sentinel,
   so a file containing the literal `tos> ` does not truncate.  Use **Get** for
   binary files.

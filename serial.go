@@ -138,13 +138,21 @@ func (s *Serial) writePaced(b []byte) error {
 // syscall count per line near one.
 const rxBlock = 4096
 
+// The Windows driver completes a Read when the buffer is full or the per-call
+// timeout expires - go.bug.st sets ReadIntervalTimeout to MAXDWORD, so "some
+// bytes are available" does not end the call.  A 50 ms timeout therefore sat
+// between the board's line and the ACK that unblocks the next one: with
+// stop-and-wait that latency is on the critical path of every chunk.  The
+// carry buffer makes partial reads free, so wait for a few milliseconds only.
+const rxTimeout = 4 * time.Millisecond
+
 // fill reads one more block into s.rx.  It returns errTimeout when the
 // deadline passed with nothing new, nil otherwise; a port error is returned
 // as is.
 func (s *Serial) fill(deadline time.Time) error {
 	var buf [rxBlock]byte
 
-	_ = s.port.SetReadTimeout(50 * time.Millisecond)
+	_ = s.port.SetReadTimeout(rxTimeout)
 	n, err := s.port.Read(buf[:])
 	if err != nil {
 		return err
