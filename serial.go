@@ -138,6 +138,12 @@ func (s *Serial) writePaced(b []byte) error {
 // syscall count per line near one.
 const rxBlock = 4096
 
+// xfer chunk request: 4 KiB is the board's new default and the largest
+// frame it builds; an older image ignores the argument and answers with
+// its 1024, which is accepted and used.
+const defaultChunk = 4096
+const minChunk = 64
+
 // The Windows driver completes a Read when the buffer is full or the per-call
 // timeout expires - go.bug.st sets ReadIntervalTimeout to MAXDWORD, so "some
 // bytes are available" does not end the call.  A 50 ms timeout therefore sat
@@ -299,8 +305,12 @@ func cancelled(ch <-chan struct{}) bool {
 // progress bar.  A shell line containing "not found" means this image does
 // not have that program (the kernel reports exec failures itself), which is
 // how SendFileProgress detects a board that still has only `rx`.
-func (s *Serial) startTransfer(command, remotePath string) (chunk, size int, err error) {
-	if _, err := s.port.Write([]byte(fmt.Sprintf("%s %s\n", command, remotePath))); err != nil {
+func (s *Serial) startTransfer(command, remotePath string, requestChunk bool) (chunk, size int, err error) {
+	line := fmt.Sprintf("%s %s", command, remotePath)
+	if requestChunk {
+		line += fmt.Sprintf(" %d", defaultChunk)
+	}
+	if _, err := s.port.Write([]byte(line + "\n")); err != nil {
 		return 0, 0, err
 	}
 	deadline := time.Now().Add(8 * time.Second)
@@ -316,8 +326,12 @@ func (s *Serial) startTransfer(command, remotePath string) (chunk, size int, err
 				return 0, 0, errors.New("board's xfer does not report its chunk size (stale filesystem image)")
 			}
 			v, err := strconv.Atoi(f[1])
-			if err != nil || v <= 0 {
+			if err != nil || v < minChunk {
 				return 0, 0, fmt.Errorf("bad chunk size %q", f[1])
+			}
+			if requestChunk && v > defaultChunk {
+				return 0, 0, fmt.Errorf("board speaks %d-byte chunks, this tool asked for at most %d",
+					v, defaultChunk)
 			}
 			chunk = v
 			if len(f) >= 3 {
@@ -361,12 +375,13 @@ func (s *Serial) SendFileProgress(localPath, remotePath string,
 	if err := s.drainPrompt(); err != nil {
 		return err
 	}
-	chunk, _, err := s.startTransfer("xfer put", remotePath)
+	chunk, _, err := s.startTransfer("xfer put", remotePath, true)
 	if err == errNoSuchProgram {
 		// An image from before the rename: it has user/rx.c and no xfer.
 		// The protocol is the same, only the program name differs.
 		logf("board has no xfer; falling back to the legacy rx receiver")
-		chunk, _, err = s.startTransfer("rx", remotePath)
+		// The legacy receiver predates the chunk argument.
+		chunk, _, err = s.startTransfer("rx", remotePath, false)
 	}
 	if err != nil {
 		return err
@@ -456,7 +471,7 @@ func (s *Serial) ReceiveFileProgress(remotePath, localPath string,
 	if err := s.drainPrompt(); err != nil {
 		return err
 	}
-	chunk, size, err := s.startTransfer("xfer get", remotePath)
+	chunk, size, err := s.startTransfer("xfer get", remotePath, true)
 	if err == errNoSuchProgram {
 		return errors.New("board has no xfer get (reflash with a current image)")
 	}
